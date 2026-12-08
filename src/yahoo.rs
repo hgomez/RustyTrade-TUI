@@ -45,6 +45,9 @@ pub struct FetchResult {
     pub quotes: Vec<Quote>,
     /// Symbols whose fetch failed (network error, unknown ticker, ...).
     pub failed: Vec<String>,
+    /// `true` if the fetch was stopped early by `should_stop` (remaining
+    /// tickers were not fetched at all, hence neither quoted nor failed).
+    pub aborted: bool,
 }
 
 /// A news item about a ticker (from the Yahoo search endpoint).
@@ -94,17 +97,22 @@ fn fetch_rss_summaries(client: &Client, ticker: &str) -> std::collections::HashM
 
 /// Fetches quotes for a list of tickers from Yahoo Finance.
 /// Failing tickers are reported in `failed` instead of being silently dropped
-/// (see docs/DECISIONS.md sections 3 and 11).
-pub fn fetch(client: &Client, tickers: &[String]) -> FetchResult {
+/// (see docs/DECISIONS.md sections 3 and 11). Before each ticker,
+/// `should_stop()` is consulted: when it returns `true`, the fetch stops early
+/// so the app can exit quickly on quit (see DECISIONS.md section 15).
+pub fn fetch(client: &Client, tickers: &[String], should_stop: impl Fn() -> bool) -> FetchResult {
     let mut quotes = Vec::new();
     let mut failed = Vec::new();
     for t in tickers {
+        if should_stop() {
+            return FetchResult { quotes, failed, aborted: true };
+        }
         match fetch_one(client, t) {
             Some(q) => quotes.push(q),
             None => failed.push(t.clone()),
         }
     }
-    FetchResult { quotes, failed }
+    FetchResult { quotes, failed, aborted: false }
 }
 
 /// Fetches a single quote from the `v8/finance/chart` endpoint.
@@ -238,7 +246,7 @@ mod tests {
     fn fetch_aapl() {
         let client = Client::builder().user_agent(USER_AGENT).build().unwrap();
         let tickers = vec!["AAPL".to_string()];
-        let result = fetch(&client, &tickers);
+        let result = fetch(&client, &tickers, || false);
         assert!(result.failed.is_empty(), "AAPL fetch should not fail: {:?}", result.failed);
         let quotes = &result.quotes;
         assert_eq!(quotes.len(), 1, "should fetch exactly one quote");

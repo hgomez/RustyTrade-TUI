@@ -40,7 +40,7 @@ Tickers are passed as CLI arguments and appended to the saved list (`tickers.yam
 
 ## Refreshing
 
-A background thread refreshes quotes every **15 seconds** (`REFRESH_SECS`). The thread checks an `AtomicBool` quit flag before each fetch, allowing a clean exit via `q`. An initial synchronous fetch also runs at startup (before the main loop) so the table is populated immediately.
+A background thread refreshes quotes every **15 seconds** (`REFRESH_SECS`). The quit signal (`q`) is backed by a condvar: it interrupts the refresh sleep and stops an in-flight fetch between two tickers, so the app exits immediately. An initial synchronous fetch also runs at startup (before the main loop) so the table is populated immediately.
 
 ## Data source
 

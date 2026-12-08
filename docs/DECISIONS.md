@@ -186,6 +186,28 @@ must be appended here, with its context, its alternatives, and its rationale.
   keyboard-only app); a modal popup for the detail (rejected: the user asked
   for a bottom panel, keeping the list visible).
 
+## 15. Fast quit: interruptible sleep and abortable fetch
+
+- **Context**: pressing `q` froze the app for a few seconds before the shell
+  prompt came back. Two causes: the background thread only checks the quit flag
+  **after** its `thread::sleep(REFRESH_SECS)` (exit could wait up to 15s), and an
+  in-flight fetch walked through **all** tickers sequentially before the flag
+  was re-checked.
+- **Decision**: the `AtomicBool` quit flag is replaced by a `QuitSignal`
+  (`Mutex<bool>` + `Condvar`) with three methods: `notify()` (set + wake),
+  `is_set()` and `wait(dur)` — `wait` uses `wait_timeout_while(|f| !*f)`, so the
+  refresh sleep is **interruptible**: `q` wakes the thread immediately.
+- **Decision (abortable fetch)**: `yahoo::fetch()` now takes a
+  `should_stop: impl Fn() -> bool` predicate consulted before each ticker. The
+  background thread passes `|| quit.is_set()`; UI-thread callers (`r`, add,
+  search probe) pass `|| false` — a user-initiated refresh must complete.
+  `FetchResult` gains `aborted: bool`; an aborted fetch does not overwrite the
+  shared state with partial data.
+- **Remaining delay**: a single in-flight HTTP request still has to finish
+  (bounded by the 10s timeout of section 11); in practice it is a fraction of
+  a second. Alternative considered: `reqwest` cancellation via channels —
+  rejected as unnecessary complexity for a sub-second gain.
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives

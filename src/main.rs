@@ -1,8 +1,7 @@
 mod yahoo;
 
 use std::fs;
-use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,6 +21,37 @@ const CONFIG_FILE: &str = "tickers.yaml";
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Config {
     pub tickers: Vec<String>,
+}
+
+/// Quit signal shared with the background fetch thread. Unlike an `AtomicBool`,
+/// it is backed by a `Condvar` so the thread's refresh sleep is interruptible:
+/// pressing `q` wakes the thread immediately instead of waiting up to
+/// `REFRESH_SECS` (see DECISIONS.md section 15).
+#[derive(Debug, Default)]
+pub struct QuitSignal {
+    flag: Mutex<bool>,
+    cvar: Condvar,
+}
+
+impl QuitSignal {
+    /// Sets the quit flag and wakes the fetch thread.
+    fn notify(&self) {
+        *self.flag.lock().unwrap() = true;
+        self.cvar.notify_all();
+    }
+
+    /// `true` once `notify()` has been called.
+    fn is_set(&self) -> bool {
+        *self.flag.lock().unwrap()
+    }
+
+    /// Waits up to `dur`; returns `false` if the quit signal fired first
+    /// (the caller should then stop its loop).
+    fn wait(&self, dur: Duration) -> bool {
+        let guard = self.flag.lock().unwrap();
+        let (guard, _) = self.cvar.wait_timeout_while(guard, dur, |f| !*f).unwrap();
+        !*guard
+    }
 }
 
 /// The news side panel: news items for one ticker, opened with `n`.
@@ -170,14 +200,15 @@ fn make_client() -> reqwest::blocking::Client {
 }
 
 /// Fetches quotes for the current tickers and updates the shared state.
-/// The lock is released while the network request runs.
+/// The lock is released while the network request runs. Never aborted
+/// (called from the UI thread and from key handlers).
 fn fetch_and_update(state: &Arc<Mutex<AppState>>) {
     let tickers = {
         let guard = state.lock().unwrap();
         guard.tickers.clone()
     };
     let client = make_client();
-    let result = yahoo::fetch(&client, &tickers);
+    let result = yahoo::fetch(&client, &tickers, || false);
     let mut guard = state.lock().unwrap();
     guard.quotes = result.quotes;
     guard.failed_tickers = result.failed;
@@ -185,7 +216,7 @@ fn fetch_and_update(state: &Arc<Mutex<AppState>>) {
 }
 
 /// Handles a key event. Returns `true` if the application should quit.
-fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCode) -> bool {
+fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCode) -> bool {
     let mut guard = state.lock().unwrap();
 
     // Search mode (ticker not found -> candidate selection) takes precedence.
@@ -231,7 +262,7 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
         KeyCode::Char('q') => {
             // Save the tickers to the YAML file before exiting.
             save_config(&guard.tickers);
-            quit.store(true, Ordering::Relaxed);
+            quit.notify();
             return true;
         }
         KeyCode::Char('r') if !guard.adding => {
@@ -339,7 +370,7 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
 
                 // Probe the entered ticker.
                 let client = make_client();
-                let probe = yahoo::fetch(&client, std::slice::from_ref(&ticker));
+                let probe = yahoo::fetch(&client, std::slice::from_ref(&ticker), || false);
                 if !probe.quotes.is_empty() {
                     let mut guard = state.lock().unwrap();
                     if !guard.tickers.contains(&ticker) {
@@ -410,7 +441,7 @@ fn main() {
     tickers = dedupe_tickers(tickers);
 
     let state = Arc::new(Mutex::new(AppState::new(tickers.clone())));
-    let quit = Arc::new(AtomicBool::new(false));
+    let quit = Arc::new(QuitSignal::default());
 
     // Background fetch thread: refreshes quotes every REFRESH_SECS.
     let state_clone = Arc::clone(&state);
@@ -418,21 +449,27 @@ fn main() {
     let handle = thread::spawn(move || {
         let client = make_client();
         loop {
-            // Check the quit flag before each fetch.
-            if quit_clone.load(Ordering::Relaxed) {
+            // Interruptible sleep: `q` wakes the thread immediately instead of
+            // waiting for the full REFRESH_SECS (clean, fast exit).
+            if !quit_clone.wait(Duration::from_secs(REFRESH_SECS)) {
                 break;
             }
-            thread::sleep(Duration::from_secs(REFRESH_SECS));
             // Clone tickers from the shared state (short lock).
             let tickers = {
                 let guard = state_clone.lock().unwrap();
                 guard.tickers.clone()
             };
-            let result = yahoo::fetch(&client, &tickers);
-            let mut guard = state_clone.lock().unwrap();
-            guard.quotes = result.quotes;
-            guard.failed_tickers = result.failed;
-            guard.last_update = Some(Instant::now());
+            // The quit flag is also checked between two tickers, so an exit
+            // never waits for the whole sequential fetch to complete.
+            let result = yahoo::fetch(&client, &tickers, || quit_clone.is_set());
+            // A fetch aborted by the quit signal must not overwrite the state
+            // with partial data (we are exiting anyway).
+            if !result.aborted {
+                let mut guard = state_clone.lock().unwrap();
+                guard.quotes = result.quotes;
+                guard.failed_tickers = result.failed;
+                guard.last_update = Some(Instant::now());
+            }
         }
     });
 

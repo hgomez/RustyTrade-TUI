@@ -72,9 +72,12 @@ Never commit `target/`: `.gitignore` contains `/target`.
 
 4. **Fetch thread**: an initial synchronous fetch runs at startup (before
    the main loop, via `fetch_and_update`) so the table is populated immediately;
-   the background thread still sleeps `REFRESH_SECS` first, then fetches and
-   checks the `quit` flag before each fetch. Do not break the clean-exit
-   mechanism: the thread must always check the flag before each fetch.
+   the background thread waits `REFRESH_SECS` on the `QuitSignal` condvar
+   (interruptible — never `thread::sleep`, or `q` would hang up to 15s), then
+   fetches with `should_stop = || quit.is_set()` checked between tickers. Do not
+   break the clean-exit mechanism: the quit check must always happen before each
+   fetch, and an aborted fetch (`FetchResult.aborted`) must not overwrite the
+   shared state.
 
 5. **Mutex in rendering**: `render()` locks the `Mutex` and clones the
    `Vec<Quote>`. Minimize lock duration so as not to block the refresh thread.
