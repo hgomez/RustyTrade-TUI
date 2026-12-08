@@ -9,6 +9,7 @@ A terminal application (TUI) written in Rust that displays **stock prices** from
 - `reqwest` (blocking) — HTTP requests to Yahoo
 - `serde_json` — JSON parsing
 - `serde` + `noyalib` (`compat-serde-yaml`) — YAML persistence of the tickers list
+- `rss` — parsing of the Yahoo Finance news feeds shown in the news panel
 
 ## Usage
 
@@ -99,6 +100,10 @@ the table and listed in the footer (`⚠ No data for: ...`).
 
 ```bash
 cargo build          # debug build
-cargo test           # fetch test (AAPL)
+cargo test           # unit tests + fetch tests (AAPL, needs network)
 cargo run            # launch the TUI
 ```
+
+## License
+
+GPL-3.0-only — see [LICENSE](LICENSE).
