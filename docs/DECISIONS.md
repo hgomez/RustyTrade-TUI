@@ -119,6 +119,30 @@ must be appended here, with its context, its alternatives, and its rationale.
   diffing tickers vs quotes; rejected — explicit `failed` list is clearer and
   preserves the original error information.
 
+## 12. News panel (`n` key) and side-panel layout
+
+- **Context**: the user asked to display the latest news for a ticker in a panel
+  next to the quotes table, opened with `n`.
+- **Data source**: the same search endpoint as the ticker search
+  (`/v1/finance/search?q=<ticker>&newsCount=10&quotesCount=0`), reading the
+  `news` array at the JSON root: `title`, `publisher`, `link`,
+  `providerPublishTime` (Unix seconds). No extra dependency; the dedicated
+  `/v1/finance/news` endpoint would add nothing.
+- **Decision (interaction)**: `n` on a selected ticker fetches its news
+  synchronously (consistent with decision §1: blocking fetches, accepted freeze)
+  and opens a side panel to the right of the table. `n` again on another ticker
+  replaces the panel; `Esc` or `n` closes it. Deleting the ticker closes the panel.
+  If the fetch fails or returns nothing, the footer shows the error and no panel opens.
+- **Decision (layout)**: the panel only appears when the terminal is at least
+  100 columns wide; it takes one third of the width (min 30). Below that, the
+  table keeps the full width (news still fetched, but not shown).
+- **Bonus fix**: the `a` / `r` / `d` key arms used to swallow those letters while
+  in add mode (they could not be typed into the ticker input). They now use
+  match guards (`KeyCode::Char('a') if !guard.adding`) so characters fall through
+  to the input; same pattern for the new `n`.
+- **Tests**: `fetch_news_aapl` validates the endpoint and the `news` path against
+  the real API (network required, like `fetch_aapl`).
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives

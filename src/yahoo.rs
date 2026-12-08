@@ -47,6 +47,16 @@ pub struct FetchResult {
     pub failed: Vec<String>,
 }
 
+/// A news item about a ticker (from the Yahoo search endpoint).
+#[derive(Debug, Clone)]
+pub struct NewsItem {
+    pub title: String,
+    pub publisher: Option<String>,
+    pub link: Option<String>,
+    /// Unix timestamp (seconds) of publication (`providerPublishTime`).
+    pub publish_time: Option<i64>,
+}
+
 /// Fetches quotes for a list of tickers from Yahoo Finance.
 /// Failing tickers are reported in `failed` instead of being silently dropped
 /// (see docs/DECISIONS.md sections 3 and 11).
@@ -149,6 +159,37 @@ pub fn search_by_name(client: &Client, query: &str) -> Option<Vec<(String, Strin
     Some(candidates)
 }
 
+/// Fetches the latest news for a ticker via the Yahoo search endpoint.
+/// Returns `None` if the request or the parsing fails.
+pub fn fetch_news(client: &Client, ticker: &str) -> Option<Vec<NewsItem>> {
+    let url = format!(
+        "https://query1.finance.yahoo.com/v1/finance/search?q={}&newsCount=10&quotesCount=0",
+        encode_query(ticker)
+    );
+    let resp = client
+        .get(&url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .send()
+        .ok()
+        .and_then(|r| r.json::<Value>().ok());
+    let value = resp?;
+    // The structure is `news` at the JSON root (same endpoint as search_by_name).
+    let news = value.pointer("/news")?.as_array()?.clone();
+    let items: Vec<NewsItem> = news
+        .iter()
+        .filter_map(|n| {
+            let title = n.get("title")?.as_str()?.to_string();
+            Some(NewsItem {
+                title,
+                publisher: n.get("publisher").and_then(|v| v.as_str()).map(String::from),
+                link: n.get("link").and_then(|v| v.as_str()).map(String::from),
+                publish_time: n.get("providerPublishTime").and_then(|v| v.as_i64()),
+            })
+        })
+        .collect();
+    Some(items)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,6 +214,16 @@ mod tests {
         assert!(candidates.is_some(), "search should return candidates");
         let list = candidates.unwrap();
         println!("Candidates for 'Cisco': {:?}", list);
+    }
+
+    #[test]
+    fn fetch_news_aapl() {
+        let client = Client::builder().user_agent(USER_AGENT).build().unwrap();
+        let news = fetch_news(&client, "AAPL");
+        assert!(news.is_some(), "news fetch should succeed");
+        let items = news.unwrap();
+        assert!(!items.is_empty(), "AAPL should have news");
+        println!("Latest AAPL news: {}", items[0].title);
     }
 
     #[test]

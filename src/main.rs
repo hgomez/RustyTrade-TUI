@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use noyalib::compat::serde_yaml::{from_str, to_string};
 
-use yahoo::Quote;
+use yahoo::{NewsItem, Quote};
 use crossterm::event::{self, Event, KeyCode};
 use crossterm::terminal::{enable_raw_mode, EnterAlternateScreen, disable_raw_mode, LeaveAlternateScreen, Clear};
 use ratatui::{backend::CrosstermBackend, Terminal};
@@ -22,6 +22,13 @@ const CONFIG_FILE: &str = "tickers.yaml";
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Config {
     pub tickers: Vec<String>,
+}
+
+/// The news side panel: news items for one ticker, opened with `n`.
+#[derive(Debug)]
+pub struct NewsPanel {
+    pub ticker: String,
+    pub items: Vec<NewsItem>,
 }
 
 /// State shared between the fetch thread and the render loop.
@@ -42,6 +49,8 @@ pub struct AppState {
     pub error: Option<String>,
     /// Symbols whose last fetch failed (shown as a warning in the footer).
     pub failed_tickers: Vec<String>,
+    /// News side panel for the selected ticker (`None` = panel closed).
+    pub news: Option<NewsPanel>,
 }
 
 impl AppState {
@@ -58,6 +67,7 @@ impl AppState {
             search_query: String::new(),
             error: None,
             failed_tickers: Vec::new(),
+            news: None,
         }
     }
 }
@@ -110,6 +120,32 @@ fn format_opt(v: Option<f64>, digits: usize) -> String {
     match v {
         Some(x) => format!("{:.prec$}", x, prec = digits),
         None => "—".to_string(),
+    }
+}
+
+/// Truncates a string to at most `max` characters, appending an ellipsis when cut.
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let cut: String = s.chars().take(max.saturating_sub(1)).collect();
+        format!("{}\u{2026}", cut)
+    }
+}
+
+/// Formats a Unix timestamp as an age, e.g. "2h ago" / "3d ago".
+fn format_age(ts: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let diff = (now - ts).max(0);
+    if diff < 3600 {
+        format!("{}m ago", diff / 60)
+    } else if diff < 86400 {
+        format!("{}h ago", diff / 3600)
+    } else {
+        format!("{}d ago", diff / 86400)
     }
 }
 
@@ -188,14 +224,41 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
             quit.store(true, Ordering::Relaxed);
             return true;
         }
-        KeyCode::Char('r') => {
+        KeyCode::Char('r') if !guard.adding => {
             drop(guard);
             fetch_and_update(state);
         }
-        KeyCode::Char('a') => {
-            if !guard.adding {
-                guard.adding = true;
-                guard.input.clear();
+        KeyCode::Char('a') if !guard.adding => {
+            guard.adding = true;
+            guard.input.clear();
+        }
+        KeyCode::Char('n') if !guard.adding => {
+            // Fetch the selected ticker's news and open (or replace) the side panel.
+            // Synchronous fetch, like `r` (see DECISIONS.md sections 1 and 12).
+            let sym = guard.tickers.get(guard.selected).cloned();
+            match sym {
+                Some(sym) => {
+                    drop(guard);
+                    let client = make_client();
+                    match yahoo::fetch_news(&client, &sym) {
+                        Some(items) => {
+                            let mut guard = state.lock().unwrap();
+                            if items.is_empty() {
+                                guard.news = None;
+                                guard.error = Some(format!("No news found for {}", sym));
+                            } else {
+                                guard.news = Some(NewsPanel { ticker: sym, items });
+                                guard.error = None;
+                            }
+                        }
+                        None => {
+                            let mut guard = state.lock().unwrap();
+                            guard.news = None;
+                            guard.error = Some(format!("Failed to fetch news for {}", sym));
+                        }
+                    }
+                }
+                None => {}
             }
         }
         KeyCode::Down => {
@@ -208,11 +271,13 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
                 guard.selected -= 1;
             }
         }
-        KeyCode::Char('d') => {
-            if !guard.adding && !guard.tickers.is_empty() {
+        KeyCode::Char('d') if !guard.adding => {
+            if !guard.tickers.is_empty() {
                 let idx = guard.selected.min(guard.tickers.len().saturating_sub(1));
                 guard.tickers.remove(idx);
                 guard.selected = guard.selected.min(guard.tickers.len().saturating_sub(1));
+                // The news panel may reference the deleted ticker: close it.
+                guard.news = None;
                 drop(guard);
                 fetch_and_update(state);
             }
@@ -255,8 +320,11 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
             }
         }
         KeyCode::Esc => {
-            guard.adding = false;
-            guard.input.clear();
+            // Esc first closes the news panel, otherwise cancels add mode.
+            if guard.news.take().is_none() {
+                guard.adding = false;
+                guard.input.clear();
+            }
         }
         KeyCode::Char(c) => {
             if guard.adding {
@@ -369,6 +437,22 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
     let quotes = guard.quotes.clone();
     let selected_ticker = guard.tickers.get(guard.selected).cloned();
 
+    // When the news panel is open and the terminal is wide enough, split the
+    // top area: table on the left, news panel on the right.
+    let news_width: u16 = if guard.news.is_some() && size.width >= 100 {
+        (size.width / 3).max(30)
+    } else {
+        0
+    };
+    let (table_area, news_area) = if news_width > 0 {
+        (
+            Rect::new(0, 0, size.width - news_width, table_area.height),
+            Rect::new(size.width - news_width, 0, news_width, table_area.height),
+        )
+    } else {
+        (table_area, Rect::default())
+    };
+
     // Widget for the quotes table.
     let table = Table::new(
         quotes.iter().map(|q| {
@@ -416,6 +500,39 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
     .block(Block::default().borders(Borders::ALL).title("Stock prices — Yahoo Finance"));
 
     frame.render_widget(table, table_area);
+
+    // News side panel (opened with `n`), rendered to the right of the table.
+    if news_width > 0 {
+        if let Some(panel) = &guard.news {
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .title(format!("News \u{2014} {} (n/Esc: close)", panel.ticker))
+                .style(Style::default().bg(Color::Black));
+
+            let inner = news_width.saturating_sub(2) as usize;
+            let mut lines: Vec<Line> = Vec::new();
+            for (i, item) in panel.items.iter().enumerate() {
+                lines.push(Line::from(vec![
+                    Span::raw(format!("{:>2}. ", i + 1)).style(
+                        Style::default().fg(Color::LightBlue).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw(truncate(&item.title, inner.saturating_sub(4))).style(Style::default().fg(Color::White)),
+                ]));
+                let meta = match (&item.publisher, item.publish_time) {
+                    (Some(p), Some(ts)) => format!("{} \u{2014} {}", p, format_age(ts)),
+                    (Some(p), None) => p.clone(),
+                    (None, Some(ts)) => format_age(ts),
+                    (None, None) => String::new(),
+                };
+                lines.push(Line::from(Span::raw(format!("    {}", meta))).style(Style::default().fg(Color::Gray)));
+            }
+            if lines.is_empty() {
+                lines.push(Line::from(Span::raw("No news found")).style(Style::default().fg(Color::Gray)));
+            }
+
+            frame.render_widget(Paragraph::new(Text::from(lines)).block(block), news_area);
+        }
+    }
 
     // Details box for the selected ticker.
     if details_height >= 3 {
@@ -468,7 +585,7 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
         );
     } else {
         let mut text = String::new();
-        text.push_str("q: quit | r: refresh | a: add ticker | d: delete selected | Up/Down: move | ");
+        text.push_str("q: quit | r: refresh | a: add | n: news | d: delete | \u{2191}/\u{2193}: move | ");
         if !guard.failed_tickers.is_empty() {
             // Some tickers failed during the last fetch: show them instead of the timestamp.
             text.push_str(&format!("⚠ No data for: {}", guard.failed_tickers.join(", ")));

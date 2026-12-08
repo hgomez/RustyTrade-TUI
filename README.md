@@ -28,6 +28,7 @@ Tickers are passed as CLI arguments and appended to the saved list (`tickers.yam
 |--------|--------|
 | `q` | Quit (clean exit + save tickers to `tickers.yaml`) |
 | `r` | Immediate refresh (synchronous fetch) |
+| `n` | News: fetch the latest news for the selected ticker and open a side panel next to the table (`n` again or `Esc` to close) |
 | `a` | Add mode: type a ticker, then `Enter` to confirm / `Esc` to cancel |
 | (search mode) | If the entered ticker is not found, a candidate popup opens: `Up`/`Down` to move, `Enter` to select, `Esc` to cancel |
 | `d` | Delete the selected ticker (+ refetch) |
@@ -42,7 +43,9 @@ A background thread refreshes quotes every **15 seconds** (`REFRESH_SECS`). The 
 
 Yahoo endpoint: `https://query1.finance.yahoo.com/v8/finance/chart/<ticker>?interval=1d&range=1d`
 
-The search endpoint (`v1/finance/search?q=<query>&quotesCount=10&newsCount=0`) returns `quotes` at the root: `[{ symbol, shortname, longname, ... }]` (fields are `shortname`/`longname`, not `shortName`/`longName`).
+The search endpoint (`v1/finance/search`) is used twice:
+- ticker search (`?q=<query>&quotesCount=10&newsCount=0`) returns `quotes` at the root: `[{ symbol, shortname, longname, ... }]` (fields are `shortname`/`longname`, not `shortName`/`longName`)
+- news (`?q=<ticker>&newsCount=10&quotesCount=0`) returns `news` at the root: `[{ title, publisher, link, providerPublishTime, ... }]`
 
 The chart endpoint JSON structure is `chart.result[0].meta` with the fields:
 - `regularMarketPrice` — current price
@@ -58,6 +61,7 @@ the table and listed in the footer (`⚠ No data for: ...`).
 ## Rendering
 
 - **Table**: columns Ticker / Price / Close / Δ / Δ% (selected row highlighted with a `>` marker)
+- **News panel** (opened with `n`): a side panel to the right of the table listing the latest news (title, publisher, age); only shown when the terminal is at least 100 columns wide
 - **Details box** (below the table): Open / Prev Close / Day High / Day Low / Volume / 52w High / 52w Low for the selected ticker
 - Colors: green (up), red (down), bold for Δ
 - **Footer**: keyboard hints + timestamp of the last update, or a warning listing tickers with no data
