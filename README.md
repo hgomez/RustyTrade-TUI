@@ -5,6 +5,8 @@
 
 ![RustyTrade](docs/RustyTrade.webp)
 
+![RustyTrade TUI](docs/RustyTrade-TUI.png)
+
 A terminal application (TUI) written in Rust that displays **stock prices** from **Yahoo Finance**, using [Ratatui](https://ratatui.rs/).
 
 ## Dependencies
