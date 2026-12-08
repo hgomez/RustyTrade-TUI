@@ -82,7 +82,7 @@ COPY --from=build /usr/local/bin/rustytrade /usr/bin/rustytrade
 # list survives restarts: docker run -it --rm -v rustytrade-data:/data ...
 WORKDIR /data
 RUN useradd --uid 1000 --create-home --shell /usr/sbin/nologin rustytrade && \
-    mkdir /data && chown rustytrade:rustytrade /data
+    mkdir -p /data && chown rustytrade:rustytrade /data
 USER rustytrade
 
 LABEL org.opencontainers.image.title="RustyTrade TUI" \
