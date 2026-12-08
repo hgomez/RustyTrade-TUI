@@ -1,0 +1,530 @@
+mod yahoo;
+
+use std::fs;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use noyalib::compat::serde_yaml::{from_str, to_string};
+
+use yahoo::Quote;
+use crossterm::event::{self, Event, KeyCode};
+use crossterm::terminal::{enable_raw_mode, EnterAlternateScreen, disable_raw_mode, LeaveAlternateScreen, Clear};
+use ratatui::{backend::CrosstermBackend, Terminal};
+use ratatui::{layout::Rect, style::{Color, Modifier, Style}, text::{Text, Line, Span}, widgets::{Block, Borders, Table, Row, Cell, Paragraph, Clear as TuiClear}, Frame};
+
+const REFRESH_SECS: u64 = 15;
+const CONFIG_FILE: &str = "tickers.yaml";
+
+/// The saved list of tickers, serialized to YAML.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Config {
+    pub tickers: Vec<String>,
+}
+
+/// State shared between the fetch thread and the render loop.
+#[derive(Debug)]
+pub struct AppState {
+    pub quotes: Vec<Quote>,
+    pub last_update: Option<Instant>,
+    pub tickers: Vec<String>,
+    pub selected: usize,
+    pub adding: bool,
+    pub input: String,
+    /// Candidates proposed when the entered ticker is not found.
+    /// `None` = not in search mode.
+    pub search: Option<Vec<(String, String)>>,
+    pub search_selected: usize,
+    pub search_query: String,
+    /// Transient error shown in the footer.
+    pub error: Option<String>,
+    /// Symbols whose last fetch failed (shown as a warning in the footer).
+    pub failed_tickers: Vec<String>,
+}
+
+impl AppState {
+    pub fn new(tickers: Vec<String>) -> Self {
+        Self {
+            quotes: Vec::new(),
+            last_update: None,
+            tickers,
+            selected: 0,
+            adding: false,
+            input: String::new(),
+            search: None,
+            search_selected: 0,
+            search_query: String::new(),
+            error: None,
+            failed_tickers: Vec::new(),
+        }
+    }
+}
+
+/// Load the saved tickers from the YAML file (if it exists).
+fn load_config() -> Vec<String> {
+    match fs::read_to_string(CONFIG_FILE) {
+        Ok(content) => from_str::<Config>(&content).ok().map(|c| c.tickers).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Save the tickers list to the YAML file.
+fn save_config(tickers: &[String]) {
+    let config = Config { tickers: tickers.to_vec() };
+    match to_string(&config) {
+        Ok(yaml) => {
+            if let Err(e) = fs::write(CONFIG_FILE, &yaml) {
+                eprintln!("Error writing {}: {}", CONFIG_FILE, e);
+            }
+        }
+        Err(e) => eprintln!("Error serializing {}: {}", CONFIG_FILE, e),
+    }
+}
+
+/// Deduplicates the tickers list (case-insensitive), preserving order.
+fn dedupe_tickers(tickers: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    tickers
+        .into_iter()
+        .filter(|t| seen.insert(t.to_uppercase()))
+        .collect()
+}
+
+/// Formats a volume as e.g. "16.6M" / "1.2B" / "842K".
+fn format_volume(v: f64) -> String {
+    if v >= 1e9 {
+        format!("{:.2}B", v / 1e9)
+    } else if v >= 1e6 {
+        format!("{:.2}M", v / 1e6)
+    } else if v >= 1e3 {
+        format!("{:.1}K", v / 1e3)
+    } else {
+        format!("{:.0}", v)
+    }
+}
+
+/// Formats an optional price with fixed decimals, "—" if absent.
+fn format_opt(v: Option<f64>, digits: usize) -> String {
+    match v {
+        Some(x) => format!("{:.prec$}", x, prec = digits),
+        None => "—".to_string(),
+    }
+}
+
+/// Build a reqwest blocking client with the required User-Agent and a request
+/// timeout, so a hanging Yahoo response cannot freeze the app (see DECISIONS.md §11).
+fn make_client() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .user_agent(yahoo::USER_AGENT)
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap()
+}
+
+/// Fetches quotes for the current tickers and updates the shared state.
+/// The lock is released while the network request runs.
+fn fetch_and_update(state: &Arc<Mutex<AppState>>) {
+    let tickers = {
+        let guard = state.lock().unwrap();
+        guard.tickers.clone()
+    };
+    let client = make_client();
+    let result = yahoo::fetch(&client, &tickers);
+    let mut guard = state.lock().unwrap();
+    guard.quotes = result.quotes;
+    guard.failed_tickers = result.failed;
+    guard.last_update = Some(Instant::now());
+}
+
+/// Handles a key event. Returns `true` if the application should quit.
+fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCode) -> bool {
+    let mut guard = state.lock().unwrap();
+
+    // Search mode (ticker not found -> candidate selection) takes precedence.
+    if guard.search.is_some() {
+        match code {
+            KeyCode::Up => {
+                if guard.search_selected > 0 {
+                    guard.search_selected -= 1;
+                }
+            }
+            KeyCode::Down => {
+                if let Some(cands) = &guard.search {
+                    let n = cands.len();
+                    if guard.search_selected + 1 < n {
+                        guard.search_selected += 1;
+                    }
+                }
+            }
+            KeyCode::Enter => {
+                let chosen = guard.search.as_ref().unwrap()[guard.search_selected].0.clone();
+                guard.search = None;
+                guard.error = None;
+                guard.adding = false;
+                guard.input.clear();
+                if !guard.tickers.contains(&chosen) {
+                    guard.tickers.push(chosen);
+                }
+                guard.selected = guard.tickers.len() - 1;
+                drop(guard);
+                fetch_and_update(state);
+            }
+            KeyCode::Esc => {
+                guard.search = None;
+            }
+            _ => {}
+        }
+        return false;
+    }
+
+    guard.error = None;
+
+    match code {
+        KeyCode::Char('q') => {
+            // Save the tickers to the YAML file before exiting.
+            save_config(&guard.tickers);
+            quit.store(true, Ordering::Relaxed);
+            return true;
+        }
+        KeyCode::Char('r') => {
+            drop(guard);
+            fetch_and_update(state);
+        }
+        KeyCode::Char('a') => {
+            if !guard.adding {
+                guard.adding = true;
+                guard.input.clear();
+            }
+        }
+        KeyCode::Down => {
+            if !guard.adding && !guard.tickers.is_empty() {
+                guard.selected = (guard.selected + 1).min(guard.tickers.len() - 1);
+            }
+        }
+        KeyCode::Up => {
+            if !guard.adding && guard.selected > 0 {
+                guard.selected -= 1;
+            }
+        }
+        KeyCode::Char('d') => {
+            if !guard.adding && !guard.tickers.is_empty() {
+                let idx = guard.selected.min(guard.tickers.len().saturating_sub(1));
+                guard.tickers.remove(idx);
+                guard.selected = guard.selected.min(guard.tickers.len().saturating_sub(1));
+                drop(guard);
+                fetch_and_update(state);
+            }
+        }
+        KeyCode::Enter => {
+            if guard.adding && !guard.input.trim().is_empty() {
+                let ticker = guard.input.trim().to_uppercase();
+                guard.adding = false;
+                guard.input.clear();
+                drop(guard);
+
+                // Probe the entered ticker.
+                let client = make_client();
+                let probe = yahoo::fetch(&client, std::slice::from_ref(&ticker));
+                if !probe.quotes.is_empty() {
+                    let mut guard = state.lock().unwrap();
+                    if !guard.tickers.contains(&ticker) {
+                        guard.tickers.push(ticker);
+                    }
+                    guard.selected = guard.tickers.len() - 1;
+                    drop(guard);
+                    fetch_and_update(state);
+                } else {
+                    // Ticker not found: propose candidates based on the input.
+                    let candidates = yahoo::search_by_name(&client, &ticker).unwrap_or_default();
+                    let mut guard = state.lock().unwrap();
+                    let mut seen = std::collections::HashSet::new();
+                    let deduped: Vec<(String, String)> = candidates
+                        .into_iter()
+                        .filter(|(sym, _)| seen.insert(sym.clone()))
+                        .collect();
+                    if deduped.is_empty() {
+                        guard.error = Some(format!("Unknown ticker '{}' — no candidates found", ticker));
+                    } else {
+                        guard.search = Some(deduped);
+                        guard.search_selected = 0;
+                        guard.search_query = ticker;
+                    }
+                }
+            }
+        }
+        KeyCode::Esc => {
+            guard.adding = false;
+            guard.input.clear();
+        }
+        KeyCode::Char(c) => {
+            if guard.adding {
+                guard.input.push(c);
+            }
+        }
+        KeyCode::Backspace => {
+            if guard.adding {
+                guard.input.pop();
+            }
+        }
+        _ => {}
+    }
+
+    false
+}
+
+fn main() {
+    // Load the saved tickers from the YAML file (if it exists).
+    let mut tickers = load_config();
+    // CLI arguments are appended to the saved list.
+    tickers.extend(std::env::args().skip(1));
+    // If the list is empty, use the default tickers.
+    if tickers.is_empty() {
+        tickers = yahoo::DEFAULT_TICKERS.iter().map(|s| s.to_string()).collect();
+    }
+    // Remove duplicate tickers (case-insensitive), preserving order.
+    tickers = dedupe_tickers(tickers);
+
+    let state = Arc::new(Mutex::new(AppState::new(tickers.clone())));
+    let quit = Arc::new(AtomicBool::new(false));
+
+    // Background fetch thread: refreshes quotes every REFRESH_SECS.
+    let state_clone = Arc::clone(&state);
+    let quit_clone = Arc::clone(&quit);
+    let handle = thread::spawn(move || {
+        let client = make_client();
+        loop {
+            // Check the quit flag before each fetch.
+            if quit_clone.load(Ordering::Relaxed) {
+                break;
+            }
+            thread::sleep(Duration::from_secs(REFRESH_SECS));
+            // Clone tickers from the shared state (short lock).
+            let tickers = {
+                let guard = state_clone.lock().unwrap();
+                guard.tickers.clone()
+            };
+            let result = yahoo::fetch(&client, &tickers);
+            let mut guard = state_clone.lock().unwrap();
+            guard.quotes = result.quotes;
+            guard.failed_tickers = result.failed;
+            guard.last_update = Some(Instant::now());
+        }
+    });
+
+    // Terminal initialization.
+    enable_raw_mode().unwrap();
+    let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout())).unwrap();
+    crossterm::execute!(std::io::stdout(), EnterAlternateScreen, Clear(crossterm::terminal::ClearType::All)).unwrap();
+
+    // Initial synchronous fetch so the table is populated immediately.
+    fetch_and_update(&state);
+    {
+        let mut guard = state.lock().unwrap();
+        if guard.quotes.is_empty() && !guard.tickers.is_empty() {
+            guard.error = Some("Failed to fetch quotes (network?)".to_string());
+        }
+    }
+
+    // Main loop: rendering + keyboard events.
+    loop {
+        terminal.draw(|f| render(f, &state)).unwrap();
+
+        if event::poll(Duration::from_millis(100)).unwrap() {
+            if let Event::Key(key) = event::read().unwrap() {
+                if handle_key(&state, &quit, key.code) {
+                    break;
+                }
+            }
+        }
+    }
+
+    // Terminal cleanup: re-create a stdout handle for cleanup commands.
+    disable_raw_mode().unwrap();
+    crossterm::execute!(std::io::stdout(), LeaveAlternateScreen, Clear(crossterm::terminal::ClearType::All)).unwrap();
+
+    handle.join().unwrap();
+}
+
+/// Centered rectangle of `w` x `h` cells within `area`.
+fn centered_rect(w: u16, h: u16, area: Rect) -> Rect {
+    let w = w.min(area.width);
+    let h = h.min(area.height);
+    let x = area.x + area.width.saturating_sub(w) / 2;
+    let y = area.y + area.height.saturating_sub(h) / 2;
+    Rect::new(x, y, w, h)
+}
+
+fn render(frame: &mut Frame, state: &Mutex<AppState>) {
+    // Layout: table at the top, details box in the middle, footer at the bottom.
+    let size = frame.area();
+    let footer_height: u16 = 1;
+    let details_height: u16 = 6.min(size.height.saturating_sub(footer_height + 1));
+    let footer_area = Rect::new(0, size.height.saturating_sub(footer_height), size.width, footer_height);
+    let details_area = Rect::new(0, footer_area.y.saturating_sub(details_height), size.width, details_height);
+    let table_area = Rect::new(0, 0, size.width, details_area.y);
+
+    let guard = state.lock().unwrap();
+    let quotes = guard.quotes.clone();
+    let selected_ticker = guard.tickers.get(guard.selected).cloned();
+
+    // Widget for the quotes table.
+    let table = Table::new(
+        quotes.iter().map(|q| {
+            let is_selected = selected_ticker.as_deref() == Some(q.symbol.as_str());
+            let ticker_text = if is_selected {
+                format!("> {}", q.symbol)
+            } else {
+                q.symbol.clone()
+            };
+            Row::new([
+                Cell::new(ticker_text).style(
+                    if is_selected {
+                        Style::default().fg(Color::Black).bg(Color::LightBlue).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(Color::Cyan)
+                    }
+                ),
+                Cell::new(format!("{:.2}", q.price)).style(Style::default().fg(Color::White)),
+                Cell::new(format!("{:.2}", q.previous_close)).style(Style::default().fg(Color::Gray)),
+                Cell::new(format!("{:+.2}", q.delta())).style(
+                    if q.delta() >= 0.0 {
+                        Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+                    }
+                ),
+                Cell::new(format!("{:+.2}%", q.pct())).style(
+                    if q.pct() >= 0.0 {
+                        Style::default().fg(Color::Green)
+                    } else {
+                        Style::default().fg(Color::Red)
+                    }
+                ),
+            ])
+        }).collect::<Vec<_>>(),
+        [12, 12, 12, 12, 12],
+    )
+    .header(Row::new([
+        Cell::new("Ticker").style(Style::default().fg(Color::LightBlue)),
+        Cell::new("Price").style(Style::default().fg(Color::LightBlue)),
+        Cell::new("Close").style(Style::default().fg(Color::LightBlue)),
+        Cell::new("Δ").style(Style::default().fg(Color::LightBlue)),
+        Cell::new("Δ%").style(Style::default().fg(Color::LightBlue)),
+    ]))
+    .block(Block::default().borders(Borders::ALL).title("Stock prices — Yahoo Finance"));
+
+    frame.render_widget(table, table_area);
+
+    // Details box for the selected ticker.
+    if details_height >= 3 {
+        let quote = selected_ticker
+            .as_ref()
+            .and_then(|sym| quotes.iter().find(|q| q.symbol == *sym));
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!("Details — {}", selected_ticker.as_deref().unwrap_or("—")))
+            .style(Style::default().bg(Color::Black));
+
+        let lines: Vec<Line> = match quote {
+            Some(q) => vec![
+                Line::from(vec![
+                    Span::raw(format!("Open {:>10}  |  Prev Close {:>10}", format_opt(q.open, 2), format!("{:.2}", q.previous_close))).style(Style::default().fg(Color::Gray)),
+                ]),
+                Line::from(vec![
+                    Span::raw(format!("High {:>10}  |  Low {:>10}", format_opt(q.day_high, 2), format_opt(q.day_low, 2))).style(Style::default().fg(Color::Gray)),
+                ]),
+                Line::from(vec![
+                    Span::raw(format!("Volume {:>10}", format_volume(q.volume.unwrap_or(0.0)))).style(Style::default().fg(Color::Gray)),
+                ]),
+                Line::from(vec![
+                    Span::raw(format!("52w High {:>10}  |  52w Low {:>10}", format_opt(q.fifty_two_high, 2), format_opt(q.fifty_two_low, 2))).style(Style::default().fg(Color::Gray)),
+                ]),
+            ],
+            None => vec![Line::from(Span::raw("No data (fetch failed or ticker not found)").style(Style::default().fg(Color::Red)))],
+        };
+
+        frame.render_widget(Paragraph::new(Text::from(lines)).block(block), details_area);
+    }
+
+    // Footer: error message, input prompt (add mode), search hints or key hints.
+    if let Some(err) = &guard.error {
+        frame.render_widget(
+            Text::from(format!("  ⚠ {}", err)).style(Style::default().fg(Color::Red)),
+            footer_area,
+        );
+    } else if guard.adding {
+        frame.render_widget(
+            Paragraph::new(format!("Ticker to add: {} (Enter: confirm, Esc: cancel)", guard.input))
+                .style(Style::default().fg(Color::LightYellow)),
+            footer_area,
+        );
+    } else if guard.search.is_some() {
+        frame.render_widget(
+            Text::from("↑/↓: move | Enter: select | Esc: cancel")
+                .style(Style::default().fg(Color::LightYellow)),
+            footer_area,
+        );
+    } else {
+        let mut text = String::new();
+        text.push_str("q: quit | r: refresh | a: add ticker | d: delete selected | Up/Down: move | ");
+        if !guard.failed_tickers.is_empty() {
+            // Some tickers failed during the last fetch: show them instead of the timestamp.
+            text.push_str(&format!("⚠ No data for: {}", guard.failed_tickers.join(", ")));
+        } else {
+            match guard.last_update {
+                Some(t) => {
+                    let elapsed = t.elapsed().as_secs();
+                    text.push_str(&format!("Last update {}s ago", elapsed));
+                }
+                None => text.push_str("No update (loading...)"),
+            }
+        }
+        frame.render_widget(
+            Text::from(text).style(Style::default().fg(Color::LightYellow)),
+            footer_area,
+        );
+    }
+
+    // Search popup: candidate selection overlay.
+    if let Some(candidates) = &guard.search {
+        let height = (candidates.len() as u16 + 2).min(size.height);
+        let width = 80.min(size.width);
+        let area = centered_rect(width, height, size);
+
+        frame.render_widget(TuiClear, area);
+
+        let title = format!("Select ticker for '{}'", guard.search_query);
+        let block = Block::default()
+            .title(title)
+            .borders(Borders::ALL)
+            .style(Style::default().bg(Color::Black));
+
+        let lines: Vec<Line> = candidates.iter().enumerate().map(|(i, (sym, name))| {
+            let style = if i == guard.search_selected {
+                Style::default().fg(Color::Black).bg(Color::LightBlue).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::White)
+            };
+            Line::from(vec![Span::raw(format!(" {}  {:<12}{}", i + 1, sym, name)).style(style)])
+        }).collect();
+
+        let paragraph = Paragraph::new(Text::from(lines)).block(block);
+        frame.render_widget(paragraph, area);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use noyalib::compat::serde_yaml::{from_str, to_string};
+
+    #[test]
+    fn config_yaml_roundtrip() {
+        let config = Config { tickers: vec!["AAPL".to_string(), "MSFT".to_string()] };
+        let yaml = to_string(&config).unwrap();
+        let parsed: Config = from_str(&yaml).unwrap();
+        assert_eq!(parsed.tickers, config.tickers);
+    }
+}

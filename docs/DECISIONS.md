@@ -1,0 +1,125 @@
+# DECISIONS.md — RustyTrade TUI
+
+Journal of design decisions for the `rustytrade` project. Every new decision
+must be appended here, with its context, its alternatives, and its rationale.
+
+## 1. Dependencies and edition
+
+- **Rust edition 2024** — explicit choice in `Cargo.toml`.
+- **No async runtime**: `reqwest` with the `blocking` feature. The project is
+  small (1 fetch every 15s); an async runtime (`tokio`) would add needless
+  complexity. Alternative: async + `tokio`; decision: blocking, for simplicity.
+  Consequence: refresh via the `r` key blocks the UI during the fetch (accepted,
+  the fetch is short).
+
+## 2. Data sources
+
+- Endpoint: `https://query1.finance.yahoo.com/v8/finance/chart/<ticker>?interval=1d&range=1d`.
+- Extraction: `serde_json::Value::pointer` on `/chart/result/0/meta`, with the
+  fields `regularMarketPrice`, `chartPreviousClose`, `currency`.
+- **`regularMarketChangePercent` not used**: the percentage is computed locally
+  in `Quote::pct()` (`delta() / previous_close * 100`). Decision: local
+  computation rather than the API field, to avoid depending on a field that
+  may be absent or different. The README nevertheless mentions this field as
+  present in the structure — to be validated.
+- **JSON Pointer `/chart/result/0/meta`**: path of the current code. The real
+  API structure (`chart.result[0].meta`) must be validated against the actual
+  JSON response from Yahoo before any change in `fetch_one()`.
+
+## 3. Silent error handling
+
+- `fetch()` uses `.ok()` on the request and `.ok()` on the JSON, plus
+  `filter_map`: a failing ticker is silently dropped with no message to the
+  user. Decision: silent, for robustness of the render loop (an invalid ticker
+  does not crash the app). Alternative: display a warning in the footer or in
+  the table; decision: kept silent for now, to be revisited if users complain.
+
+## 4. Refreshing and thread
+
+- **Background thread** with `REFRESH_SECS = 15`: the loop checks the
+  `AtomicBool` quit flag **before** each `sleep` and each fetch, then locks the
+  `Mutex` to update `AppState`.
+- **Startup fetch**: the first fetch now also runs synchronously at startup
+  (before the main loop, via `fetch_and_update`) so the table is populated
+  immediately. If it fails (e.g. no network), the footer shows an error message.
+  The background thread still sleeps `REFRESH_SECS` first, so there is no
+  double fetch at startup.
+- Clean exit via `q`: the `quit` flag stops the thread, then `handle.join()`
+  waits for the thread before terminal cleanup (raw mode + alternate screen).
+
+## 5. Rendering and shortcuts
+
+- Layout: table (Ticker / Price / Close / Δ / Δ%) at the top, 1-line footer at
+  the bottom (keyboard hints + timestamp of the last update via
+  `Instant::elapsed()`).
+- Conventional colors: green = up, red = down, `BOLD` on Δ.
+- Shortcuts: `q` = quit, `r` = immediate synchronous refresh.
+- `render()` locks the `Mutex` and **clones** the `Vec<Quote>` before rendering:
+  minimize lock duration so as not to block the refresh thread.
+
+## 6. Default tickers and CLI
+
+- `DEFAULT_TICKERS = ["AAPL", "MSFT", "GOOGL", "TSLA"]` in `yahoo.rs`.
+- Tickers are passed as CLI arguments (`std::env::args().skip(1)`); if no
+  arguments are provided, the 4 default tickers are used.
+
+## 7. Tests
+
+- `fetch_aapl`: network test on AAPL (`assert price > 0`, `quotes.len() == 1`).
+  Decision: a single smoke test for the fetch; no HTTP mock for now (the real
+  endpoint is used).
+- `config_yaml_roundtrip`: serialize/deserialize roundtrip of the tickers list via `noyalib::compat::serde_yaml`.
+
+## 8. Tickers management and YAML persistence
+
+- **UI keys**: `a` = add mode (collect ticker input), `Enter` = confirm + immediate fetch,
+  `Esc` = cancel, `d` = delete the selected ticker (+ refetch), `Up`/`Down` = move selection.
+  Selected row highlighted bold in the table; footer shows an input prompt while in add mode.
+- **Persistence**: on exit (`q`) save tickers to `tickers.yaml`; at startup load saved list,
+  CLI args appended, default tickers used if empty.
+- **Dependency migration**: replaced deprecated `serde_yml` (0.0.13 shim) with maintained
+  `noyalib` + feature `compat-serde-yaml`, using `noyalib::compat::serde_yaml::{from_str, to_string}`.
+  Rationale: avoid unmaintained crate chain; noyalib is pure Rust, `#![forbid(unsafe_code)]`.
+- **Borrow fix**: compute index/clone into owned locals *before* mutating fields through the
+  `MutexGuard`, to avoid E0502 overlapping immutable/mutable borrows in one expression.
+
+
+## 9. Ticker search fallback (unknown ticker)
+
+- **Context**: the entered ticker is not found (e.g. `CISCO` instead of `CSCO`). The previous behavior silently dropped it — no message to the user.
+- **Decision**: when the entered ticker is not found, the app searches Yahoo Finance by name (`search_by_name`) and shows a popup with the candidates. The user selects with `Up`/`Down` + `Enter` (ticker added) or `Esc` (cancel). If the search returns nothing, the footer displays an error message.
+- **Implementation**: `quotes` is read from the JSON root via JSON Pointer `/quotes`; name fields are `shortname`/`longname` (not `shortName`/`longName`). The query is percent-encoded before interpolation into the URL.
+- **Alternatives**: no search (status quo ante, silent); search in background without popup. Decision: synchronous search + popup, because the app is small and the user expects an immediate answer.
+- **Bonus fix**: the previous `/search/quotes` path never matched (root-level `quotes`), so the search was always empty; test `search_cisco` now validates the path against the real API.
+
+
+## 10. Quote details (high/low/volume/52w) and bid/ask availability
+
+- **Context**: the user asked to display the day high/low, volume and bid/ask.
+- **Decision**: the chart endpoint (`/v8/finance/chart/<ticker>`) provides all of the following in `meta`: `regularMarketDayHigh`, `regularMarketDayLow`, `regularMarketVolume`, `fiftyTwoWeekHigh`, `fiftyTwoWeekLow`. The day open comes from `/chart/result/0/indicators/quote/0/open/0` (note the path is nested under `/chart/result/0`). These are shown in a details box below the table, for the currently selected ticker.
+- **Bid/ask not available**: no bid/ask field exists in this endpoint's response. The endpoints that document bid/ask (`/v7/finance/quote`, `/v10/finance/quoteSummary`) return `Unauthorized`/`Invalid Crumb` for anonymous requests. Decision: do not invent a bid/ask value or guess one — those fields are omitted. If a working endpoint becomes available, the same parsing approach can be reused.
+- **Volume format**: `format_volume()` renders 17.27M / 842K etc.
+
+## 11. HTTP timeout and failed-ticker reporting (revision of §3)
+
+- **Context**: the reqwest client had no timeout — a hanging Yahoo response could
+  block the background fetch thread and, via the `r` key, the UI itself. And a
+  failing ticker was silently dropped from the table (decision §3) with no
+  indication to the user, even though other parts of the app already show errors.
+- **Decision (timeout)**: every client built via `make_client()` now sets
+  `.timeout(Duration::from_secs(10))`. 10s is generous for a small JSON payload
+  and keeps the worst-case UI freeze acceptable.
+- **Decision (error reporting, revisits §3)**: `yahoo::fetch()` now returns a
+  `FetchResult { quotes, failed }` instead of silently dropping failures.
+  `AppState::failed_tickers` stores the symbols that failed on the last fetch;
+  when non-empty, the footer shows `⚠ No data for: X, Y` in place of the
+  "Last update" timestamp. The ticker is still dropped from the table (no crash,
+  §3's robustness rationale is preserved), but the user is now informed.
+- **Alternative**: keep `fetch()` returning `Vec<Quote>` and re-derive failures by
+  diffing tickers vs quotes; rejected — explicit `failed` list is clearer and
+  preserves the original error information.
+
+---
+
+*For any new decision: add a numbered section here, with context / alternatives
+/ rationale, and update `README.md` and `AGENTS.md` if behavior changes.*

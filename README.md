@@ -1,0 +1,71 @@
+# RustyTrade TUI
+
+A terminal application (TUI) written in Rust that displays **stock prices** from **Yahoo Finance**, using [Ratatui](https://ratatui.rs/).
+
+## Dependencies
+
+- `ratatui` — TUI rendering
+- `crossterm` — keyboard / terminal events
+- `reqwest` (blocking) — HTTP requests to Yahoo
+- `serde_json` — JSON parsing
+- `serde` + `noyalib` (`compat-serde-yaml`) — YAML persistence of the tickers list
+
+## Usage
+
+```bash
+# Run with default tickers (AAPL, MSFT, GOOGL, TSLA)
+cargo run
+
+# Run with custom tickers
+cargo run -- AAPL MSFT GOOGL TSLA NVDA AMD
+```
+
+Tickers are passed as CLI arguments and appended to the saved list (`tickers.yaml`, loaded at startup and saved on quit with `q`). If no arguments are provided and no saved list exists, the 4 default tickers are used. Duplicates are removed (case-insensitive).
+
+## Keyboard shortcuts
+
+| Key | Action |
+|--------|--------|
+| `q` | Quit (clean exit + save tickers to `tickers.yaml`) |
+| `r` | Immediate refresh (synchronous fetch) |
+| `a` | Add mode: type a ticker, then `Enter` to confirm / `Esc` to cancel |
+| (search mode) | If the entered ticker is not found, a candidate popup opens: `Up`/`Down` to move, `Enter` to select, `Esc` to cancel |
+| `d` | Delete the selected ticker (+ refetch) |
+| `Up`/`Down` | Move selection through tickers |
+| `Backspace` | Edit input while in add mode |
+
+## Refreshing
+
+A background thread refreshes quotes every **15 seconds** (`REFRESH_SECS`). The thread checks an `AtomicBool` quit flag before each fetch, allowing a clean exit via `q`. An initial synchronous fetch also runs at startup (before the main loop) so the table is populated immediately.
+
+## Data source
+
+Yahoo endpoint: `https://query1.finance.yahoo.com/v8/finance/chart/<ticker>?interval=1d&range=1d`
+
+The search endpoint (`v1/finance/search?q=<query>&quotesCount=10&newsCount=0`) returns `quotes` at the root: `[{ symbol, shortname, longname, ... }]` (fields are `shortname`/`longname`, not `shortName`/`longName`).
+
+The chart endpoint JSON structure is `chart.result[0].meta` with the fields:
+- `regularMarketPrice` — current price
+- `chartPreviousClose` — previous close
+- `currency` — currency (USD, EUR, etc.)
+
+The percentage change is computed locally (`delta() / previous_close * 100`), not read from the API.
+
+Quotes are extracted via `serde_json::Value::pointer` (JSON Pointer RFC 6902).
+If a ticker fails to fetch (network error, unknown symbol), it is dropped from
+the table and listed in the footer (`⚠ No data for: ...`).
+
+## Rendering
+
+- **Table**: columns Ticker / Price / Close / Δ / Δ% (selected row highlighted with a `>` marker)
+- **Details box** (below the table): Open / Prev Close / Day High / Day Low / Volume / 52w High / 52w Low for the selected ticker
+- Colors: green (up), red (down), bold for Δ
+- **Footer**: keyboard hints + timestamp of the last update, or a warning listing tickers with no data
+
+## Build & Test
+
+```bash
+cargo build          # debug build
+cargo test           # fetch test (AAPL)
+cargo run            # launch the TUI
+```
