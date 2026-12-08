@@ -24,7 +24,7 @@ rustytrade/
     └── DECISIONS.md
 └── tickers.yaml   # persisted list of tickers (saved on exit via `q`)
 
-`src/main.rs`: `AppState` (quotes + last_update + tickers + selected + adding + input + search/error fields) behind a `Mutex`, background refresh thread (`REFRESH_SECS = 15`), `AtomicBool` quit flag, rendering (Table + details box for the selected ticker (open/high/low/volume/52w) + footer), shortcuts `q` (quit + save to `tickers.yaml`), `r` (synchronous refresh), `a` (add mode), `n` (news side panel for the selected ticker), `d` (delete selected), `Up`/`Down` (move selection), `Enter`/`Esc`/`Backspace` (input handling).
+`src/main.rs`: `AppState` (quotes + last_update + tickers + selected + adding + input + search/error fields) behind a `Mutex`, background refresh thread (`REFRESH_SECS = 15`), `AtomicBool` quit flag, rendering (Table + details box for the selected ticker (open/high/low/volume/52w) + footer), shortcuts `q` (quit + save to `tickers.yaml`), `r` (synchronous refresh), `a` (add mode), `n` (news side panel), `Tab` (focus the news panel; `Up`/`Down` navigate the news, `Space` opens the bottom article detail, `Esc` closes one layer at a time), `d` (delete selected), `Up`/`Down` (move selection), `Enter`/`Esc`/`Backspace` (input handling).
 
 `src/yahoo.rs`: `fetch()` iterates over tickers and calls `fetch_one()` against the endpoint `https://query1.finance.yahoo.com/v8/finance/chart/<ticker>?interval=1d&range=1d`, extraction via JSON Pointer `/chart/result/0/meta`; it returns `FetchResult { quotes, failed }`. `search_by_name()` and `fetch_news()` use `/v1/finance/search` (root-level `quotes` / `news`). `Quote` exposes `delta()` and `pct()`.
 

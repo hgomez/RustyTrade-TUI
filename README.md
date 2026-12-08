@@ -28,7 +28,10 @@ Tickers are passed as CLI arguments and appended to the saved list (`tickers.yam
 |--------|--------|
 | `q` | Quit (clean exit + save tickers to `tickers.yaml`) |
 | `r` | Immediate refresh (synchronous fetch) |
-| `n` | News: fetch the latest news for the selected ticker and open a side panel next to the table (`n` again or `Esc` to close) |
+| `n` | News: fetch the latest news titles for the selected ticker and open a side panel next to the table |
+| `Tab` | Move the keyboard focus into the news panel (yellow border); `Up`/`Down` then navigate the news |
+| `Space` | Open the article detail (title, summary, link) in a bottom panel, for the selected news |
+| `Esc` | Close one layer at a time: article detail → news focus → news panel → cancel add mode |
 | `a` | Add mode: type a ticker, then `Enter` to confirm / `Esc` to cancel |
 | (search mode) | If the entered ticker is not found, a candidate popup opens: `Up`/`Down` to move, `Enter` to select, `Esc` to cancel |
 | `d` | Delete the selected ticker (+ refetch) |
@@ -66,7 +69,7 @@ the table and listed in the footer (`⚠ No data for: ...`).
 ## Rendering
 
 - **Table**: columns Ticker / Price / Close / Δ / Δ% (selected row highlighted with a `>` marker)
-- **News panel** (opened with `n`): a side panel to the right of the table listing the latest news (title, publisher, age, and article summary wrapped over several lines); only shown when the terminal is at least 100 columns wide
+- **News panel** (opened with `n`): a side panel to the right of the table listing the latest news titles (title, publisher, age); `Tab` focuses it and `Space` opens the article detail (summary + link) in a bottom panel; only shown when the terminal is at least 100 columns wide
 - **Details box** (below the table): Open / Prev Close / Day High / Day Low / Volume / 52w High / 52w Low for the selected ticker
 - Colors: green (up), red (down), bold for Δ
 - **Footer**: keyboard hints + timestamp of the last update, or a warning listing tickers with no data

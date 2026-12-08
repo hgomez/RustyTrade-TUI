@@ -162,6 +162,30 @@ must be appended here, with its context, its alternatives, and its rationale.
   heavy); a news API with summaries (none anonymous). Decision: RSS, because it
   is free, anonymous, and the guid/uuid match is exact.
 
+## 14. News navigation: Tab focus + bottom article detail
+
+- **Context**: the user asked for a two-level news interaction instead of
+  summaries inline in the side panel: `n` opens the title list, `Tab` moves the
+  keyboard focus into the panel, `Up`/`Down` navigate the news, `Space` opens
+  the article detail in a bottom panel, `Esc` exits.
+- **Decision (state)**: `AppState` gains `news_focus: bool` (toggled by `Tab`,
+  only when the panel is open), `news_selected: usize` (news cursor) and
+  `news_detail: Option<usize>` (article shown in the bottom panel). All three
+  are reset when a fresh fetch replaces the panel (`n`) or the ticker is
+  deleted (`d`).
+- **Decision (keys)**: when `news_focus` is true, `Up`/`Down` move the news
+  cursor instead of the ticker table (match guards placed before the table
+  arms); `Space` opens the detail of the cursor's article. `Esc` closes one
+  layer at a time: article detail → news focus → news panel → add mode.
+- **Decision (rendering)**: the news list shows titles + meta only (no inline
+  summaries anymore); the focused panel gets a yellow border and a `>` marker
+  + inverted colors on the selected row. The bottom article panel (9 lines,
+  only when the terminal is tall enough) shows the bold title, publisher +
+  age, the RSS summary and the (underlined, cyan) article link.
+- **Alternatives**: mouse clicks (crossterm mouse support, rejected for now —
+  keyboard-only app); a modal popup for the detail (rejected: the user asked
+  for a bottom panel, keeping the list visible).
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives

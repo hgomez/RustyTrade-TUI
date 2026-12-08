@@ -51,6 +51,13 @@ pub struct AppState {
     pub failed_tickers: Vec<String>,
     /// News side panel for the selected ticker (`None` = panel closed).
     pub news: Option<NewsPanel>,
+    /// `true` when the news panel has the keyboard focus (toggled with Tab):
+    /// Up/Down then move the news selection instead of the ticker table.
+    pub news_focus: bool,
+    /// Index of the selected news item while the panel is focused.
+    pub news_selected: usize,
+    /// Index of the news item shown in the bottom detail panel (`Space`).
+    pub news_detail: Option<usize>,
 }
 
 impl AppState {
@@ -68,6 +75,9 @@ impl AppState {
             error: None,
             failed_tickers: Vec::new(),
             news: None,
+            news_focus: false,
+            news_selected: 0,
+            news_detail: None,
         }
     }
 }
@@ -250,6 +260,10 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
                                 guard.news = Some(NewsPanel { ticker: sym, items });
                                 guard.error = None;
                             }
+                            // Reset the panel navigation state on a fresh fetch.
+                            guard.news_focus = false;
+                            guard.news_selected = 0;
+                            guard.news_detail = None;
                         }
                         None => {
                             let mut guard = state.lock().unwrap();
@@ -259,6 +273,21 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
                     }
                 }
                 None => {}
+            }
+        }
+        // When the news panel is focused (Tab), Up/Down move the news list
+        // instead of the ticker table.
+        KeyCode::Down if guard.news_focus => {
+            if let Some(panel) = &guard.news {
+                let n = panel.items.len();
+                if guard.news_selected + 1 < n {
+                    guard.news_selected += 1;
+                }
+            }
+        }
+        KeyCode::Up if guard.news_focus => {
+            if guard.news_selected > 0 {
+                guard.news_selected -= 1;
             }
         }
         KeyCode::Down => {
@@ -271,6 +300,22 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
                 guard.selected -= 1;
             }
         }
+        KeyCode::Tab => {
+            // Toggle the keyboard focus between the ticker table and the news panel.
+            if guard.news.is_some() {
+                guard.news_focus = !guard.news_focus;
+            }
+        }
+        KeyCode::Char(' ') => {
+            // Open the bottom detail panel for the selected news item
+            // (only while the news panel is focused).
+            if guard.news_focus {
+                if let Some(panel) = &guard.news {
+                    let idx = guard.news_selected.min(panel.items.len().saturating_sub(1));
+                    guard.news_detail = Some(idx);
+                }
+            }
+        }
         KeyCode::Char('d') if !guard.adding => {
             if !guard.tickers.is_empty() {
                 let idx = guard.selected.min(guard.tickers.len().saturating_sub(1));
@@ -278,6 +323,9 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
                 guard.selected = guard.selected.min(guard.tickers.len().saturating_sub(1));
                 // The news panel may reference the deleted ticker: close it.
                 guard.news = None;
+                guard.news_focus = false;
+                guard.news_selected = 0;
+                guard.news_detail = None;
                 drop(guard);
                 fetch_and_update(state);
             }
@@ -320,8 +368,15 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<AtomicBool>, code: KeyCod
             }
         }
         KeyCode::Esc => {
-            // Esc first closes the news panel, otherwise cancels add mode.
-            if guard.news.take().is_none() {
+            // Esc closes one layer at a time: news detail -> news focus ->
+            // news panel -> add mode.
+            if guard.news_detail.take().is_some() {
+                // close the bottom article detail
+            } else if guard.news_focus {
+                guard.news_focus = false;
+            } else if guard.news.take().is_some() {
+                // close the news side panel
+            } else {
                 guard.adding = false;
                 guard.input.clear();
             }
@@ -425,17 +480,25 @@ fn centered_rect(w: u16, h: u16, area: Rect) -> Rect {
 }
 
 fn render(frame: &mut Frame, state: &Mutex<AppState>) {
-    // Layout: table at the top, details box in the middle, footer at the bottom.
-    let size = frame.area();
-    let footer_height: u16 = 1;
-    let details_height: u16 = 6.min(size.height.saturating_sub(footer_height + 1));
-    let footer_area = Rect::new(0, size.height.saturating_sub(footer_height), size.width, footer_height);
-    let details_area = Rect::new(0, footer_area.y.saturating_sub(details_height), size.width, details_height);
-    let table_area = Rect::new(0, 0, size.width, details_area.y);
-
     let guard = state.lock().unwrap();
     let quotes = guard.quotes.clone();
     let selected_ticker = guard.tickers.get(guard.selected).cloned();
+
+    // Layout: table at the top, ticker details box, optional article detail
+    // panel (Space), footer at the bottom.
+    let size = frame.area();
+    let footer_height: u16 = 1;
+    let article_open = guard.news_detail.is_some() && size.height >= 12;
+    let article_height: u16 = if article_open {
+        9.min(size.height.saturating_sub(footer_height + 7))
+    } else {
+        0
+    };
+    let details_height: u16 = 6.min(size.height.saturating_sub(footer_height + 1 + article_height));
+    let footer_area = Rect::new(0, size.height.saturating_sub(footer_height), size.width, footer_height);
+    let article_area = Rect::new(0, footer_area.y.saturating_sub(article_height), size.width, article_height);
+    let details_area = Rect::new(0, article_area.y.saturating_sub(details_height), size.width, details_height);
+    let table_area = Rect::new(0, 0, size.width, details_area.y);
 
     // When the news panel is open and the terminal is wide enough, split the
     // top area: table on the left, news panel on the right.
@@ -501,22 +564,42 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
 
     frame.render_widget(table, table_area);
 
-    // News side panel (opened with `n`), rendered to the right of the table.
+    // News side panel (opened with `n`): a list of titles, rendered to the
+    // right of the table. Tab focuses it (yellow border), Up/Down move the
+    // selection (highlighted row), Space opens the bottom article detail.
     if news_width > 0 {
         if let Some(panel) = &guard.news {
+            let focused = guard.news_focus;
             let block = Block::default()
                 .borders(Borders::ALL)
-                .title(format!("News \u{2014} {} (n/Esc: close)", panel.ticker))
+                .title(if focused {
+                    format!("News \u{2014} {} [\u{2191}/\u{2193}: move, Space: detail]", panel.ticker)
+                } else {
+                    format!("News \u{2014} {} (Tab: focus)", panel.ticker)
+                })
+                .border_style(if focused {
+                    Style::default().fg(Color::LightYellow)
+                } else {
+                    Style::default()
+                })
                 .style(Style::default().bg(Color::Black));
 
             let inner = news_width.saturating_sub(2) as usize;
             let mut lines: Vec<Line> = Vec::new();
             for (i, item) in panel.items.iter().enumerate() {
+                let selected = focused && i == guard.news_selected;
+                let marker = if selected { ">" } else { " " };
                 lines.push(Line::from(vec![
-                    Span::raw(format!("{:>2}. ", i + 1)).style(
+                    Span::raw(format!("{}{:>2}. ", marker, i + 1)).style(
                         Style::default().fg(Color::LightBlue).add_modifier(Modifier::BOLD),
                     ),
-                    Span::raw(truncate(&item.title, inner.saturating_sub(4))).style(Style::default().fg(Color::White)),
+                    Span::raw(truncate(&item.title, inner.saturating_sub(5))).style(
+                        if selected {
+                            Style::default().fg(Color::Black).bg(Color::LightBlue).add_modifier(Modifier::BOLD)
+                        } else {
+                            Style::default().fg(Color::White)
+                        },
+                    ),
                 ]));
                 let meta = match (&item.publisher, item.publish_time) {
                     (Some(p), Some(ts)) => format!("{} \u{2014} {}", p, format_age(ts)),
@@ -525,17 +608,52 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
                     (None, None) => String::new(),
                 };
                 lines.push(Line::from(Span::raw(format!("    {}", meta))).style(Style::default().fg(Color::Gray)));
-                // Article summary (merged from the RSS feed), wrapped over several lines.
-                if let Some(summary) = &item.summary {
-                    lines.push(Line::from(Span::raw(summary.clone())).style(Style::default().fg(Color::White)));
-                }
             }
             if lines.is_empty() {
                 lines.push(Line::from(Span::raw("No news found")).style(Style::default().fg(Color::Gray)));
             }
 
-            // `.wrap()` wraps long titles/summaries inside the panel instead of clipping.
+            // `.wrap()` wraps long titles inside the panel instead of clipping.
             frame.render_widget(Paragraph::new(Text::from(lines)).wrap(ratatui::widgets::Wrap { trim: true }).block(block), news_area);
+        }
+    }
+
+    // Bottom article detail panel (Space while the news panel is focused).
+    if article_height > 0 {
+        if let (Some(idx), Some(panel)) = (guard.news_detail, &guard.news) {
+            if let Some(item) = panel.items.get(idx) {
+                let block = Block::default()
+                    .borders(Borders::ALL)
+                    .title(format!("Article {}+1/{} (Esc: close)", idx + 1, panel.items.len()))
+                    .style(Style::default().bg(Color::Black));
+
+                let meta = match (&item.publisher, item.publish_time) {
+                    (Some(p), Some(ts)) => format!("{} \u{2014} {}", p, format_age(ts)),
+                    (Some(p), None) => p.clone(),
+                    (None, Some(ts)) => format_age(ts),
+                    (None, None) => String::new(),
+                };
+                let mut lines: Vec<Line> = Vec::new();
+                lines.push(Line::from(Span::styled(
+                    item.title.clone(),
+                    Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                )));
+                lines.push(Line::from(Span::raw(meta)).style(Style::default().fg(Color::Gray)));
+                if let Some(summary) = &item.summary {
+                    lines.push(Line::from(Span::raw(summary.clone())).style(Style::default().fg(Color::White)));
+                }
+                if let Some(link) = &item.link {
+                    lines.push(Line::from(Span::styled(
+                        link.clone(),
+                        Style::default().fg(Color::Cyan).add_modifier(Modifier::UNDERLINED),
+                    )));
+                }
+
+                frame.render_widget(
+                    Paragraph::new(Text::from(lines)).wrap(ratatui::widgets::Wrap { trim: true }).block(block),
+                    article_area,
+                );
+            }
         }
     }
 
@@ -591,6 +709,9 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
     } else {
         let mut text = String::new();
         text.push_str("q: quit | r: refresh | a: add | n: news | d: delete | \u{2191}/\u{2193}: move | ");
+        if guard.news.is_some() {
+            text.push_str("Tab: focus news | Space: detail | ");
+        }
         if !guard.failed_tickers.is_empty() {
             // Some tickers failed during the last fetch: show them instead of the timestamp.
             text.push_str(&format!("⚠ No data for: {}", guard.failed_tickers.join(", ")));
