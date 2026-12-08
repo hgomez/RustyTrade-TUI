@@ -102,8 +102,33 @@ the table and listed in the footer (`⚠ No data for: ...`).
 
 ```bash
 cargo build          # debug build
-cargo test           # unit tests + fetch tests (AAPL, needs network)
+cargo test           # unit tests (offline; live Yahoo tests are #[ignore]-marked)
+cargo test -- --include-ignored   # unit tests + live network tests (needs network)
 cargo run            # launch the TUI
+```
+
+## Continuous integration
+
+GitHub Actions (see `.github/workflows/`):
+
+- **ci.yml** — build, `cargo test`, `cargo fmt --check` and
+  `cargo clippy --all-targets -- -D warnings` on every push/PR, plus a
+  `cargo audit` security job. Toolchain pinned to Rust 1.100.
+- **docker.yml** — multi-arch (linux/amd64 + linux/arm64) container image
+  published to GHCR: `edge` on pushes to `main`, `X.Y.Z` + `latest` on
+  `vX.Y.Z` tags.
+- **release.yml** — release binaries for six targets (Linux x86_64/aarch64,
+  Windows x86_64/aarch64, macOS x86_64/aarch64) attached to the GitHub
+  Release matching a pushed `vX.Y.Z` tag; Linux binaries are packaged as
+  `.tar.gz`, `.deb` and `.rpm` inside a `debian:12` container.
+- **plumber.yml** — CI/CD security scan of the workflows (see
+  `.plumber.yaml`), gated at 90 points with a published score badge.
+
+The container image can be run with a volume so the tickers list survives
+restarts:
+
+```bash
+docker run -it --rm -v rustytrade-data:/data ghcr.io/hgomez/rustytrade-tui:latest
 ```
 
 ## Built with

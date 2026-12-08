@@ -529,6 +529,47 @@ must be appended here, with its context, its alternatives, and its rationale.
   `Home`/`End` or a paged jump (deferred: single-candle steps are enough for a
   first pass, and no key was free for the extra bindings).
 
+## 23. GitHub Actions CI/CD (ported from the desktop RustyTrade repo)
+
+**Context.** The repository now carries the same four workflows as the
+desktop RustyTrade project (`hgomez/RustyTrade`), adapted to the TUI:
+
+- `ci.yml` — build, tests, `cargo fmt --check`, `cargo clippy --all-targets
+  -- -D warnings` and a `cargo audit` job, on every push/PR. Toolchain pinned
+  to Rust 1.100 (matches the local toolchain; edition 2024 needs >= 1.85).
+- `docker.yml` + `Dockerfile` — multi-arch (amd64/arm64, native runners, no
+  QEMU) image published to GHCR: `edge` on main, `X.Y.Z` + `latest` on tags.
+- `release.yml` — six release targets on `vX.Y.Z` tags; Linux builds inside a
+  digest-pinned `debian:12` container (glibc 2.36 baseline) and are packaged
+  as `.tar.gz`/`.deb`/`.rpm`; macOS x86_64 cross-compiled from the arm64 host.
+- `plumber.yml` + `.plumber.yaml` — workflow security scan gated at 90 points.
+
+**Adaptations vs the desktop repo.**
+1. *No GUI libraries*: the TUI links nothing beyond libc/libgcc; the
+   wayland/xkbcommon dev packages and the `.deb`/`.rpm` GUI runtime
+   dependencies were dropped.
+2. *OpenSSL*: `reqwest` here uses its default TLS backend (native-tls), so
+   the Linux build needs `libssl-dev`/`pkg-config` and the `.deb` Depends on
+   `libssl3` (the desktop repo locks to rustls and has neither). The runtime
+   Docker image installs the `openssl` package to pull the right shared
+   libraries on any Debian version.
+3. *Network tests*: the live Yahoo tests in `yahoo.rs` are `#[ignore]`-marked
+   (same convention as the desktop repo) so `cargo test` in CI is fully
+   offline; run them locally with `cargo test -- --include-ignored`.
+4. *Formatting/lints*: the codebase was reformatted with `cargo fmt` and made
+   clippy-clean (`-D warnings`); the pixel-grid drawing loops carry
+   `#[allow(clippy::needless_range_loop)]` and `draw_moving_averages`
+   `#[allow(clippy::too_many_arguments)]` — indexed grid writes and a single
+   pass over the six MA series are the natural shape there.
+5. *Container state*: `tickers.yaml` is read/written in the working directory,
+   so the image uses `WORKDIR /data`; run with a volume on `/data` to persist
+   the tickers list.
+
+All third-party actions stay SHA-pinned (Swatinem/rust-cache,
+getplumber/plumber, official actions/*), per the `.plumber.yaml` allowlist.
+
+---
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives

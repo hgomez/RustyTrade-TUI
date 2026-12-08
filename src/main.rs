@@ -6,14 +6,22 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use noyalib::compat::serde_yaml::{from_str, to_string};
+use serde::{Deserialize, Serialize};
 
-use yahoo::{NewsItem, Quote};
 use crossterm::event::{self, Event, KeyCode};
-use crossterm::terminal::{enable_raw_mode, EnterAlternateScreen, disable_raw_mode, LeaveAlternateScreen, Clear};
-use ratatui::{backend::CrosstermBackend, Terminal};
-use ratatui::{layout::Rect, style::{Color, Modifier, Style}, text::{Text, Line, Span}, widgets::{Block, Borders, Table, Row, Cell, Paragraph, Clear as TuiClear}, Frame};
+use crossterm::terminal::{
+    Clear, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    text::{Line, Span, Text},
+    widgets::{Block, Borders, Cell, Clear as TuiClear, Paragraph, Row, Table},
+};
+use ratatui::{Terminal, backend::CrosstermBackend};
+use yahoo::{NewsItem, Quote};
 
 const REFRESH_SECS: u64 = 15;
 const CONFIG_FILE: &str = "tickers.yaml";
@@ -37,7 +45,10 @@ pub enum ChartPeriod {
     Y5,
     Max,
     /// Custom range, dates stored as "YYYY-MM-DD" strings.
-    Custom { start: String, end: String },
+    Custom {
+        start: String,
+        end: String,
+    },
 }
 
 impl ChartPeriod {
@@ -66,10 +77,22 @@ impl ChartPeriod {
     /// the dates could not be parsed.
     pub fn spec(&self) -> Option<yahoo::ChartSpec> {
         let spec = match self {
-            ChartPeriod::D1 => yahoo::ChartSpec::Range { interval: "5m", range: "1d" },
-            ChartPeriod::D5 => yahoo::ChartSpec::Range { interval: "30m", range: "5d" },
-            ChartPeriod::M1 => yahoo::ChartSpec::Range { interval: "1d", range: "1mo" },
-            ChartPeriod::M6 => yahoo::ChartSpec::Range { interval: "1d", range: "6mo" },
+            ChartPeriod::D1 => yahoo::ChartSpec::Range {
+                interval: "5m",
+                range: "1d",
+            },
+            ChartPeriod::D5 => yahoo::ChartSpec::Range {
+                interval: "30m",
+                range: "5d",
+            },
+            ChartPeriod::M1 => yahoo::ChartSpec::Range {
+                interval: "1d",
+                range: "1mo",
+            },
+            ChartPeriod::M6 => yahoo::ChartSpec::Range {
+                interval: "1d",
+                range: "6mo",
+            },
             ChartPeriod::Ytd => {
                 // Year-to-date: from Jan 1st of the current year to now.
                 let now = std::time::SystemTime::now()
@@ -78,17 +101,32 @@ impl ChartPeriod {
                     .unwrap_or(0);
                 let (year, _, _) = civil_from_days(now.div_euclid(86400));
                 let jan1 = days_from_civil(year, 1, 1) * 86400;
-                yahoo::ChartSpec::Custom { period1: jan1, period2: now }
+                yahoo::ChartSpec::Custom {
+                    period1: jan1,
+                    period2: now,
+                }
             }
-            ChartPeriod::Y1 => yahoo::ChartSpec::Range { interval: "1d", range: "1y" },
-            ChartPeriod::Y5 => yahoo::ChartSpec::Range { interval: "1d", range: "5y" },
+            ChartPeriod::Y1 => yahoo::ChartSpec::Range {
+                interval: "1d",
+                range: "1y",
+            },
+            ChartPeriod::Y5 => yahoo::ChartSpec::Range {
+                interval: "1d",
+                range: "5y",
+            },
             // Monthly bars keep the MAX series small enough to downsample.
-            ChartPeriod::Max => yahoo::ChartSpec::Range { interval: "1mo", range: "max" },
+            ChartPeriod::Max => yahoo::ChartSpec::Range {
+                interval: "1mo",
+                range: "max",
+            },
             ChartPeriod::Custom { start, end } => {
                 let (Some(p1), Some(p2)) = (parse_ymd(start), parse_ymd(end)) else {
                     return None;
                 };
-                yahoo::ChartSpec::Custom { period1: p1 * 86400, period2: (p2 + 1) * 86400 }
+                yahoo::ChartSpec::Custom {
+                    period1: p1 * 86400,
+                    period2: (p2 + 1) * 86400,
+                }
             }
         };
         Some(spec)
@@ -242,14 +280,19 @@ impl AppState {
 /// Load the saved tickers from the YAML file (if it exists).
 fn load_config() -> Vec<String> {
     match fs::read_to_string(CONFIG_FILE) {
-        Ok(content) => from_str::<Config>(&content).ok().map(|c| c.tickers).unwrap_or_default(),
+        Ok(content) => from_str::<Config>(&content)
+            .ok()
+            .map(|c| c.tickers)
+            .unwrap_or_default(),
         Err(_) => Vec::new(),
     }
 }
 
 /// Save the tickers list to the YAML file.
 fn save_config(tickers: &[String]) {
-    let config = Config { tickers: tickers.to_vec() };
+    let config = Config {
+        tickers: tickers.to_vec(),
+    };
     match to_string(&config) {
         Ok(yaml) => {
             if let Err(e) = fs::write(CONFIG_FILE, &yaml) {
@@ -365,7 +408,10 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 /// Returns `None` if the format is invalid or the date out of range.
 fn parse_ymd(s: &str) -> Option<i64> {
     let mut parts = s.split('-');
-    let year: i64 = parts.next().and_then(|p| p.parse().ok()).filter(|p: &i64| *p >= 1900)?;
+    let year: i64 = parts
+        .next()
+        .and_then(|p| p.parse().ok())
+        .filter(|p: &i64| *p >= 1900)?;
     let month: i64 = parts.next().and_then(|p| p.parse().ok())?;
     let day: i64 = parts.next().and_then(|p| p.parse().ok())?;
     if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
@@ -399,7 +445,14 @@ fn format_ts(ts: i64, intraday: bool) -> String {
         return format!("{:04}-{:02}-{:02}", y, m, d);
     }
     let rem = ts.rem_euclid(86400);
-    format!("{:04}-{:02}-{:02} {:02}:{:02}", y, m, d, rem / 3600, (rem % 3600) / 60)
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        y,
+        m,
+        d,
+        rem / 3600,
+        (rem % 3600) / 60
+    )
 }
 
 /// Reduces a series to at most `target` points by averaging consecutive
@@ -412,7 +465,9 @@ fn downsample(values: &[f64], target: usize) -> Vec<f64> {
     (0..target)
         .map(|i| {
             let start = (i as f64 * bucket) as usize;
-            let end = (((i + 1) as f64 * bucket) as usize).max(start + 1).min(values.len());
+            let end = (((i + 1) as f64 * bucket) as usize)
+                .max(start + 1)
+                .min(values.len());
             values[start..end].iter().sum::<f64>() / (end - start) as f64
         })
         .collect()
@@ -427,7 +482,11 @@ fn dot_grid(values: &[f64], gw: usize, gh: usize, lo: f64, hi: f64) -> Vec<Vec<b
     let mut prev: Option<(f64, f64)> = None;
     for (i, v) in values.iter().enumerate() {
         // Spread the points across the full grid width.
-        let x = if n > 1 { i as f64 * (gw - 1) as f64 / (n - 1) as f64 } else { 0.0 };
+        let x = if n > 1 {
+            i as f64 * (gw - 1) as f64 / (n - 1) as f64
+        } else {
+            0.0
+        };
         let y = if hi > lo {
             (gh - 1) as f64 * (1.0 - (v - lo) / (hi - lo))
         } else {
@@ -498,7 +557,11 @@ fn braille_chart(values: &[f64], width: u16, height: u16) -> Vec<String> {
     }
     let min = values.iter().cloned().fold(f64::INFINITY, f64::min);
     let max = values.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-    pack_braille(&dot_grid(&values, width * 2, height * 4, min, max), width, height)
+    pack_braille(
+        &dot_grid(&values, width * 2, height * 4, min, max),
+        width,
+        height,
+    )
 }
 
 /// A cell grid of (char, style) pairs: the price line is drawn as braille in
@@ -512,7 +575,11 @@ struct ChartCanvas {
 
 impl ChartCanvas {
     fn new(w: usize, h: usize) -> Self {
-        Self { w, h, cells: vec![(char::from_u32(0x2800).unwrap(), Style::default()); w * h] }
+        Self {
+            w,
+            h,
+            cells: vec![(char::from_u32(0x2800).unwrap(), Style::default()); w * h],
+        }
     }
 
     /// Writes `ch` with `style` at cell (x, y) when in bounds.
@@ -546,7 +613,12 @@ impl ChartCanvas {
                     }
                 }
                 if bits != 0 {
-                    self.put(cx, cy, char::from_u32(0x2800 + bits).unwrap_or('\u{2800}'), style);
+                    self.put(
+                        cx,
+                        cy,
+                        char::from_u32(0x2800 + bits).unwrap_or('\u{2800}'),
+                        style,
+                    );
                 }
             }
         }
@@ -562,7 +634,8 @@ impl ChartCanvas {
                 for x in 0..self.w {
                     let (ch, s) = self.cells[y * self.w + x];
                     if s != style && !run.is_empty() {
-                        line.spans.push(Span::styled(std::mem::take(&mut run), style));
+                        line.spans
+                            .push(Span::styled(std::mem::take(&mut run), style));
                         style = s;
                     }
                     run.push(ch);
@@ -609,7 +682,11 @@ fn draw_levels(canvas: &mut ChartCanvas, levels: &[analysis::Level], lo: f64, hi
         if y >= canvas.h {
             continue;
         }
-        let color = if level.support { Color::LightGreen } else { Color::LightRed };
+        let color = if level.support {
+            Color::LightGreen
+        } else {
+            Color::LightRed
+        };
         let style = Style::default().fg(color).add_modifier(Modifier::DIM);
         for x in 0..canvas.w {
             canvas.put(x, y, '\u{2500}', style);
@@ -633,14 +710,27 @@ fn draw_channel(
     // The three channel lines, sampled once per sub-column (index
     // interpolated so long series stay smooth).
     let index_at = |x: usize| -> f64 {
-        if gw > 1 { x as f64 * (n - 1) as f64 / (gw - 1) as f64 } else { 0.0 }
+        if gw > 1 {
+            x as f64 * (n - 1) as f64 / (gw - 1) as f64
+        } else {
+            0.0
+        }
     };
     for (line, style) in [
-        (analysis::TrendChannel::upper as fn(&analysis::TrendChannel, f64) -> f64, Style::default().fg(Color::DarkGray)),
-        (analysis::TrendChannel::mid, Style::default().fg(Color::Magenta)),
-        (analysis::TrendChannel::lower, Style::default().fg(Color::DarkGray)),
+        (
+            analysis::TrendChannel::upper as fn(&analysis::TrendChannel, f64) -> f64,
+            Style::default().fg(Color::DarkGray),
+        ),
+        (
+            analysis::TrendChannel::mid,
+            Style::default().fg(Color::Magenta),
+        ),
+        (
+            analysis::TrendChannel::lower,
+            Style::default().fg(Color::DarkGray),
+        ),
     ] {
-        let values: Vec<f64> = (0..gw).map(|x| line(&channel, index_at(x))).collect();
+        let values: Vec<f64> = (0..gw).map(|x| line(channel, index_at(x))).collect();
         canvas.put_grid(&dot_grid(&values, gw, gh, lo, hi), style);
     }
 }
@@ -664,9 +754,19 @@ fn draw_patterns(
         let x = ev.index as f64 * (gw - 1) as f64 / (n - 1).max(1) as f64;
         let y = price_to_subrow(points[ev.index].close, gh, lo, hi);
         let (ch, style) = if ev.kind.bullish() {
-            ('\u{25B2}', Style::default().fg(Color::LightGreen).add_modifier(Modifier::BOLD))
+            (
+                '\u{25B2}',
+                Style::default()
+                    .fg(Color::LightGreen)
+                    .add_modifier(Modifier::BOLD),
+            )
         } else {
-            ('\u{25BC}', Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD))
+            (
+                '\u{25BC}',
+                Style::default()
+                    .fg(Color::LightRed)
+                    .add_modifier(Modifier::BOLD),
+            )
         };
         canvas.put((x / 2.0) as usize, y / 4, ch, style);
     }
@@ -744,6 +844,7 @@ fn draw_option_line(
 
 /// A faint dotted horizontal rule at `value` on the [lo, hi] scale (RSI
 /// 30/70 zone lines, MACD zero line).
+#[allow(clippy::needless_range_loop)] // pixel-grid drawing: indexed writes
 fn draw_hline(canvas: &mut ChartCanvas, value: f64, lo: f64, hi: f64, style: Style) {
     if canvas.w == 0 || canvas.h == 0 {
         return;
@@ -760,6 +861,7 @@ fn draw_hline(canvas: &mut ChartCanvas, value: f64, lo: f64, hi: f64, style: Sty
 /// Faintly fills the cells between two `Option<f64>` series (Bollinger
 /// envelope, Ichimoku cloud), one sub-column per screen column so the fill
 /// stays continuous even on long series.
+#[allow(clippy::needless_range_loop)] // pixel-grid drawing: indexed writes
 fn fill_between(
     canvas: &mut ChartCanvas,
     first: &[Option<f64>],
@@ -776,8 +878,10 @@ fn fill_between(
     let mut grid = vec![vec![false; gw]; gh];
     for cx in 0..gw {
         let i = (cx as f64 * (n - 1) as f64 / (gw - 1).max(1) as f64).round() as usize;
-        let (Some(a), Some(b)) = (first.get(i).copied().flatten(), second.get(i).copied().flatten())
-        else {
+        let (Some(a), Some(b)) = (
+            first.get(i).copied().flatten(),
+            second.get(i).copied().flatten(),
+        ) else {
             continue;
         };
         let y_a = price_to_subrow(a, gh, lo, hi);
@@ -793,6 +897,7 @@ fn fill_between(
 /// (cyan), SMA 200 (light blue — longer period = more opaque), EMA 12/26 in
 /// gray (fainter than the SMAs), plus a bold marker dot on every golden
 /// (light green) / death (light red) SMA 50 × SMA 200 cross.
+#[allow(clippy::too_many_arguments)] // one pass over the six MA series + crosses
 fn draw_moving_averages(
     canvas: &mut ChartCanvas,
     sma20: &[Option<f64>],
@@ -806,18 +911,43 @@ fn draw_moving_averages(
     lo: f64,
     hi: f64,
 ) {
-    draw_option_line(canvas, sma200, n, lo, hi, Style::default().fg(Color::LightBlue));
+    draw_option_line(
+        canvas,
+        sma200,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::LightBlue),
+    );
     draw_option_line(canvas, sma50, n, lo, hi, Style::default().fg(Color::Cyan));
     draw_option_line(canvas, sma20, n, lo, hi, Style::default().fg(Color::Blue));
-    draw_option_line(canvas, ema26, n, lo, hi, Style::default().fg(Color::DarkGray));
+    draw_option_line(
+        canvas,
+        ema26,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::DarkGray),
+    );
     draw_option_line(canvas, ema12, n, lo, hi, Style::default().fg(Color::Gray));
     for (index, cross) in crosses {
         let (ch, style) = if cross.is_bullish() {
-            ('\u{25CF}', Style::default().fg(Color::LightGreen).add_modifier(Modifier::BOLD))
+            (
+                '\u{25CF}',
+                Style::default()
+                    .fg(Color::LightGreen)
+                    .add_modifier(Modifier::BOLD),
+            )
         } else {
-            ('\u{25CF}', Style::default().fg(Color::LightRed).add_modifier(Modifier::BOLD))
+            (
+                '\u{25CF}',
+                Style::default()
+                    .fg(Color::LightRed)
+                    .add_modifier(Modifier::BOLD),
+            )
         };
-        let x = (*index as f64 * (canvas.w * 2 - 1) as f64 / (n - 1).max(1) as f64 / 2.0).round() as usize;
+        let x = (*index as f64 * (canvas.w * 2 - 1) as f64 / (n - 1).max(1) as f64 / 2.0).round()
+            as usize;
         let y = price_to_subrow(points[*index].close, canvas.h * 4, lo, hi) / 4;
         canvas.put(x, y, ch, style);
     }
@@ -827,16 +957,46 @@ fn draw_moving_averages(
 /// with dark-gray dots, the three lines stroked (upper/lower yellow, middle
 /// cyan — it is the 20-period SMA).
 fn draw_bollinger(canvas: &mut ChartCanvas, bb: &analysis::Bollinger, n: usize, lo: f64, hi: f64) {
-    fill_between(canvas, &bb.upper, &bb.lower, n, lo, hi, Style::default().fg(Color::DarkGray));
-    draw_option_line(canvas, &bb.upper, n, lo, hi, Style::default().fg(Color::Yellow));
-    draw_option_line(canvas, &bb.middle, n, lo, hi, Style::default().fg(Color::Cyan));
-    draw_option_line(canvas, &bb.lower, n, lo, hi, Style::default().fg(Color::Yellow));
+    fill_between(
+        canvas,
+        &bb.upper,
+        &bb.lower,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::DarkGray),
+    );
+    draw_option_line(
+        canvas,
+        &bb.upper,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::Yellow),
+    );
+    draw_option_line(
+        canvas,
+        &bb.middle,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::Cyan),
+    );
+    draw_option_line(
+        canvas,
+        &bb.lower,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::Yellow),
+    );
 }
 
 /// Draws the Ichimoku cloud (DECISIONS.md §20): the area between spans A and
 /// B filled faintly (light green when A is above B, light red otherwise),
 /// spans stroked, plus the Tenkan (light cyan), Kijun (light magenta) and
 /// Chikou (gray) lines.
+#[allow(clippy::needless_range_loop)] // pixel-grid drawing: indexed writes
 fn draw_ichimoku(canvas: &mut ChartCanvas, ichi: &analysis::Ichimoku, n: usize, lo: f64, hi: f64) {
     // Cloud fill: pick the fill colour per column from which span leads.
     if canvas.w > 0 && canvas.h > 0 {
@@ -845,8 +1005,10 @@ fn draw_ichimoku(canvas: &mut ChartCanvas, ichi: &analysis::Ichimoku, n: usize, 
         let mut grid_down = vec![vec![false; gw]; gh];
         for cx in 0..gw {
             let i = (cx as f64 * (n - 1) as f64 / (gw - 1).max(1) as f64).round() as usize;
-            let (Some(a), Some(b)) = (ichi.span_a.get(i).copied().flatten(), ichi.span_b.get(i).copied().flatten())
-            else {
+            let (Some(a), Some(b)) = (
+                ichi.span_a.get(i).copied().flatten(),
+                ichi.span_b.get(i).copied().flatten(),
+            ) else {
                 continue;
             };
             let y_a = price_to_subrow(a, gh, lo, hi);
@@ -859,24 +1021,72 @@ fn draw_ichimoku(canvas: &mut ChartCanvas, ichi: &analysis::Ichimoku, n: usize, 
         canvas.put_grid(&grid_up, Style::default().fg(Color::LightGreen));
         canvas.put_grid(&grid_down, Style::default().fg(Color::LightRed));
     }
-    draw_option_line(canvas, &ichi.span_b, n, lo, hi, Style::default().fg(Color::LightRed));
-    draw_option_line(canvas, &ichi.span_a, n, lo, hi, Style::default().fg(Color::LightGreen));
-    draw_option_line(canvas, &ichi.chikou, n, lo, hi, Style::default().fg(Color::Gray));
-    draw_option_line(canvas, &ichi.kijun, n, lo, hi, Style::default().fg(Color::LightMagenta));
-    draw_option_line(canvas, &ichi.tenkan, n, lo, hi, Style::default().fg(Color::LightCyan));
+    draw_option_line(
+        canvas,
+        &ichi.span_b,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::LightRed),
+    );
+    draw_option_line(
+        canvas,
+        &ichi.span_a,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::LightGreen),
+    );
+    draw_option_line(
+        canvas,
+        &ichi.chikou,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::Gray),
+    );
+    draw_option_line(
+        canvas,
+        &ichi.kijun,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::LightMagenta),
+    );
+    draw_option_line(
+        canvas,
+        &ichi.tenkan,
+        n,
+        lo,
+        hi,
+        Style::default().fg(Color::LightCyan),
+    );
 }
 
 /// Draws the RSI pane (DECISIONS.md §20): the Wilder RSI on its own 0–100
 /// scale with dim 30/70 zone lines.
 fn draw_rsi_pane(canvas: &mut ChartCanvas, rsi: &[Option<f64>], n: usize) {
-    draw_hline(canvas, 30.0, 0.0, 100.0, Style::default().fg(Color::DarkGray));
-    draw_hline(canvas, 70.0, 0.0, 100.0, Style::default().fg(Color::DarkGray));
+    draw_hline(
+        canvas,
+        30.0,
+        0.0,
+        100.0,
+        Style::default().fg(Color::DarkGray),
+    );
+    draw_hline(
+        canvas,
+        70.0,
+        0.0,
+        100.0,
+        Style::default().fg(Color::DarkGray),
+    );
     draw_option_line(canvas, rsi, n, 0.0, 100.0, Style::default().fg(Color::Cyan));
 }
 
 /// Draws the MACD pane (DECISIONS.md §20): the histogram around a dim zero
 /// line (green positive, red negative) on a symmetric scale, plus the MACD
 /// line (cyan) and the signal line (light yellow).
+#[allow(clippy::needless_range_loop)] // pixel-grid drawing: indexed writes
 fn draw_macd_pane(canvas: &mut ChartCanvas, series: &analysis::MacdSeries, n: usize) {
     if canvas.w == 0 || canvas.h == 0 {
         return;
@@ -894,13 +1104,21 @@ fn draw_macd_pane(canvas: &mut ChartCanvas, series: &analysis::MacdSeries, n: us
         bound = bound.max(v.abs());
     }
     let bound = if bound > 0.0 { bound } else { 1.0 };
-    draw_hline(canvas, 0.0, -bound, bound, Style::default().fg(Color::DarkGray));
+    draw_hline(
+        canvas,
+        0.0,
+        -bound,
+        bound,
+        Style::default().fg(Color::DarkGray),
+    );
     // Histogram bars from the zero line to the value.
     let zero = price_to_subrow(0.0, gh, -bound, bound);
     let mut up = vec![vec![false; gw]; gh];
     let mut down = vec![vec![false; gw]; gh];
     for i in 0..n.min(series.histogram.len()) {
-        let Some(v) = series.histogram[i] else { continue };
+        let Some(v) = series.histogram[i] else {
+            continue;
+        };
         let x = (i as f64 * (gw - 1) as f64 / (n - 1).max(1) as f64).round() as usize;
         let y = price_to_subrow(v, gh, -bound, bound);
         let grid = if v >= 0.0 { &mut up } else { &mut down };
@@ -910,7 +1128,14 @@ fn draw_macd_pane(canvas: &mut ChartCanvas, series: &analysis::MacdSeries, n: us
     }
     canvas.put_grid(&up, Style::default().fg(Color::Green));
     canvas.put_grid(&down, Style::default().fg(Color::Red));
-    draw_option_line(canvas, &series.line, n, -bound, bound, Style::default().fg(Color::Cyan));
+    draw_option_line(
+        canvas,
+        &series.line,
+        n,
+        -bound,
+        bound,
+        Style::default().fg(Color::Cyan),
+    );
     draw_option_line(
         canvas,
         &series.signal,
@@ -942,7 +1167,14 @@ fn draw_figures(
         };
         draw_polyline(canvas, &fig.points, n, lo, hi, Style::default().fg(color));
         if !fig.secondary.is_empty() {
-            draw_polyline(canvas, &fig.secondary, n, lo, hi, Style::default().fg(Color::DarkGray));
+            draw_polyline(
+                canvas,
+                &fig.secondary,
+                n,
+                lo,
+                hi,
+                Style::default().fg(Color::DarkGray),
+            );
         }
     }
 }
@@ -954,6 +1186,7 @@ fn draw_figures(
 /// canvas has no alpha channel, `DIM` is the closest equivalent) and scaled
 /// to the series' maximum. Must be drawn *before* the price line so the line
 /// keeps its glyph on top.
+#[allow(clippy::needless_range_loop)] // pixel-grid drawing: indexed writes
 fn draw_volume_histogram(canvas: &mut ChartCanvas, hist: &analysis::VolumeHistogram) {
     if canvas.w == 0 || canvas.h == 0 || hist.is_empty() {
         return;
@@ -990,7 +1223,12 @@ fn draw_volume_histogram(canvas: &mut ChartCanvas, hist: &analysis::VolumeHistog
             }
         }
     }
-    canvas.put_grid(&up, Style::default().fg(Color::Green).add_modifier(Modifier::DIM));
+    canvas.put_grid(
+        &up,
+        Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::DIM),
+    );
     canvas.put_grid(
         &down,
         Style::default().fg(Color::Red).add_modifier(Modifier::DIM),
@@ -1010,7 +1248,9 @@ fn draw_fib_levels(canvas: &mut ChartCanvas, levels: &[analysis::FibLevel], lo: 
         let style = if (level.ratio - 0.5).abs() < 1e-9 {
             Style::default().fg(Color::Magenta)
         } else {
-            Style::default().fg(Color::Magenta).add_modifier(Modifier::DIM)
+            Style::default()
+                .fg(Color::Magenta)
+                .add_modifier(Modifier::DIM)
         };
         for x in 0..canvas.w {
             canvas.put(x, y, '\u{2500}', style);
@@ -1095,11 +1335,29 @@ fn refresh_chart(state: &Arc<Mutex<AppState>>) {
 /// optional pattern strip and a date axis line. When the chart has the
 /// keyboard focus, its border turns yellow and a crosshair marks the cursor
 /// candle (`cursor`: `None` = no crosshair, e.g. no data yet).
-fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Option<usize>, focused: bool) {
-    let mut title = format!(" Chart \u{2014} {} [{}] ", panel.ticker, panel.period.label());
+fn render_chart(
+    frame: &mut Frame,
+    area: Rect,
+    panel: &ChartPanel,
+    cursor: Option<usize>,
+    focused: bool,
+) {
+    let mut title = format!(
+        " Chart \u{2014} {} [{}] ",
+        panel.ticker,
+        panel.period.label()
+    );
     if panel.points.len() >= 2 {
-        let min = panel.points.iter().map(|p| p.close).fold(f64::INFINITY, f64::min);
-        let max = panel.points.iter().map(|p| p.close).fold(f64::NEG_INFINITY, f64::max);
+        let min = panel
+            .points
+            .iter()
+            .map(|p| p.close)
+            .fold(f64::INFINITY, f64::min);
+        let max = panel
+            .points
+            .iter()
+            .map(|p| p.close)
+            .fold(f64::NEG_INFINITY, f64::max);
         title.push_str(&format!("min {:.2} / max {:.2}", min, max));
     }
     if focused {
@@ -1127,7 +1385,9 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
             "Not enough data points".to_string()
         };
         frame.render_widget(
-            Paragraph::new(msg).style(Style::default().fg(Color::Gray)).block(block),
+            Paragraph::new(msg)
+                .style(Style::default().fg(Color::Gray))
+                .block(block),
             area,
         );
         return;
@@ -1148,14 +1408,20 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
         (Some(fast), Some(slow)) => analysis::ma_crosses(fast, slow),
         _ => Vec::new(),
     };
-    let bollinger = panel.show_bollinger.then(|| analysis::bollinger(&values, 20, 2.0));
-    let ichimoku = panel.show_ichimoku.then(|| analysis::ichimoku(&panel.points));
+    let bollinger = panel
+        .show_bollinger
+        .then(|| analysis::bollinger(&values, 20, 2.0));
+    let ichimoku = panel
+        .show_ichimoku
+        .then(|| analysis::ichimoku(&panel.points));
     let rsi = panel.show_rsi.then(|| analysis::rsi(&values, 14));
     let macd = panel.show_macd.then(|| analysis::macd(&values, 12, 26, 9));
     // Volume histogram and Fibonacci retracements (DECISIONS.md §21): the
     // histogram rides the price plot's bottom band (it is not price-scaled),
     // the retracement grid rides the price scale.
-    let volume = panel.show_volume.then(|| analysis::volume_histogram(&panel.points));
+    let volume = panel
+        .show_volume
+        .then(|| analysis::volume_histogram(&panel.points));
     let fib = panel
         .show_fib
         .then(|| analysis::fibonacci_retracements(&panel.points))
@@ -1198,7 +1464,13 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
     // bearish, None neutral), newest first.
     let mut strip_items: Vec<(usize, String, Option<bool>)> = pattern_events
         .iter()
-        .map(|ev| (ev.index, ev.kind.label().to_string(), Some(ev.kind.bullish())))
+        .map(|ev| {
+            (
+                ev.index,
+                ev.kind.label().to_string(),
+                Some(ev.kind.bullish()),
+            )
+        })
         .collect();
     for fig in &figures {
         let dir = if fig.kind.is_bullish() {
@@ -1274,10 +1546,10 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
         let levels = analysis::support_resistance_levels(&panel.points, &pivots);
         draw_levels(&mut canvas, &levels, lo, hi);
     }
-    if panel.show_channel {
-        if let Some(channel) = analysis::trend_channel(&panel.points) {
-            draw_channel(&mut canvas, &channel, panel.points.len(), lo, hi);
-        }
+    if panel.show_channel
+        && let Some(channel) = analysis::trend_channel(&panel.points)
+    {
+        draw_channel(&mut canvas, &channel, panel.points.len(), lo, hi);
     }
     if panel.show_figures {
         draw_figures(&mut canvas, &figures, panel.points.len(), lo, hi);
@@ -1306,7 +1578,9 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
             x,
             y,
             '\u{25CF}',
-            Style::default().fg(Color::LightYellow).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::LightYellow)
+                .add_modifier(Modifier::BOLD),
         );
     }
     let mut lines: Vec<Line> = canvas.lines();
@@ -1331,7 +1605,10 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
     if let Some(macd) = &macd {
         let latest = macd.line.iter().rev().find_map(|v| *v);
         let signal = macd.signal.iter().rev().find_map(|v| *v);
-        let mut title = vec![Span::styled(" MACD (12,26,9)", Style::default().fg(Color::Gray))];
+        let mut title = vec![Span::styled(
+            " MACD (12,26,9)",
+            Style::default().fg(Color::Gray),
+        )];
         if let (Some(m), Some(s)) = (latest, signal) {
             title.push(Span::styled(
                 format!(" {m:.2} / {s:.2}"),
@@ -1359,7 +1636,11 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
                 None => Color::Gray,
             };
             spans.push(Span::styled(
-                format!("{} {}", label, axis_tick_label(panel.points[*index].timestamp, intraday, span)),
+                format!(
+                    "{} {}",
+                    label,
+                    axis_tick_label(panel.points[*index].timestamp, intraday, span)
+                ),
                 Style::default().fg(fg),
             ));
         }
@@ -1413,7 +1694,10 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
     }
     put(&mut buf, &right, right_start);
     let axis: String = buf.into_iter().collect();
-    lines.push(Line::from(Span::styled(axis, Style::default().fg(Color::Gray))));
+    lines.push(Line::from(Span::styled(
+        axis,
+        Style::default().fg(Color::Gray),
+    )));
 
     // Readout strip (DECISIONS.md §20): the latest value of every enabled
     // indicator (muted), truncated to the panel width; the latest moving-
@@ -1430,63 +1714,79 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
             items.push((format!("SMA 50 {v:.2}"), Style::default().fg(Color::Cyan)));
         }
         if let Some(v) = last(&sma200) {
-            items.push((format!("SMA 200 {v:.2}"), Style::default().fg(Color::LightBlue)));
+            items.push((
+                format!("SMA 200 {v:.2}"),
+                Style::default().fg(Color::LightBlue),
+            ));
         }
         if let Some(v) = last(&ema12) {
             items.push((format!("EMA 12 {v:.2}"), Style::default().fg(Color::Gray)));
         }
         if let Some(v) = last(&ema26) {
-            items.push((format!("EMA 26 {v:.2}"), Style::default().fg(Color::DarkGray)));
+            items.push((
+                format!("EMA 26 {v:.2}"),
+                Style::default().fg(Color::DarkGray),
+            ));
         }
-        if let Some(bb) = &bollinger {
-            if let (Some(u), Some(m), Some(l)) = (
+        if let Some(bb) = &bollinger
+            && let (Some(u), Some(m), Some(l)) = (
                 bb.upper.last().copied().flatten(),
                 bb.middle.last().copied().flatten(),
                 bb.lower.last().copied().flatten(),
-            ) {
-                items.push((format!("BB {u:.2}/{m:.2}/{l:.2}"), Style::default().fg(Color::Yellow)));
-            }
+            )
+        {
+            items.push((
+                format!("BB {u:.2}/{m:.2}/{l:.2}"),
+                Style::default().fg(Color::Yellow),
+            ));
         }
-        if let Some(ichi) = &ichimoku {
-            if let (Some(t), Some(k)) = (
+        if let Some(ichi) = &ichimoku
+            && let (Some(t), Some(k)) = (
                 ichi.tenkan.last().copied().flatten(),
                 ichi.kijun.last().copied().flatten(),
-            ) {
-                items.push((
-                    format!("Ichimoku T {t:.2} / K {k:.2}"),
-                    Style::default().fg(Color::LightCyan),
-                ));
-            }
+            )
+        {
+            items.push((
+                format!("Ichimoku T {t:.2} / K {k:.2}"),
+                Style::default().fg(Color::LightCyan),
+            ));
         }
         if let Some(v) = last(&rsi) {
             items.push((format!("RSI {v:.1}"), Style::default().fg(Color::Cyan)));
         }
-        if let Some(macd) = &macd {
-            if let (Some(m), Some(s)) = (
+        if let Some(macd) = &macd
+            && let (Some(m), Some(s)) = (
                 macd.line.last().copied().flatten(),
                 macd.signal.last().copied().flatten(),
-            ) {
-                items.push((format!("MACD {m:.2} / {s:.2}"), Style::default().fg(Color::LightYellow)));
-            }
+            )
+        {
+            items.push((
+                format!("MACD {m:.2} / {s:.2}"),
+                Style::default().fg(Color::LightYellow),
+            ));
         }
         if let Some((_, cross)) = crosses.last() {
             items.push((
                 cross.label().to_string(),
                 Style::default()
-                    .fg(if cross.is_bullish() { Color::Green } else { Color::Red })
+                    .fg(if cross.is_bullish() {
+                        Color::Green
+                    } else {
+                        Color::Red
+                    })
                     .add_modifier(Modifier::BOLD),
             ));
         }
         // Volume (DECISIONS.md §21): the latest candle's volume relative to
         // the series' mean — the credibility signal for breakouts. Nothing is
         // shown on a volume-less series (indices, currencies).
-        if let Some(hist) = &volume {
-            if let Some(ratio) = hist.latest_ratio() {
-                items.push((
-                    format!("Vol \u{d7}{ratio:.1}"),
-                    Style::default().fg(Color::Gray),
-                ));
-            }
+        if let Some(hist) = &volume
+            && let Some(ratio) = hist.latest_ratio()
+        {
+            items.push((
+                format!("Vol \u{d7}{ratio:.1}"),
+                Style::default().fg(Color::Gray),
+            ));
         }
         // Fibonacci retracements (DECISIONS.md §21): the three level prices.
         if let Some(levels) = &fib {
@@ -1523,7 +1823,9 @@ fn render_chart(frame: &mut Frame, area: Rect, panel: &ChartPanel, cursor: Optio
 /// open/high/low/close and its volume, plus the move against the previous
 /// candle. One bordered row, three lines tall.
 fn render_candle_detail(frame: &mut Frame, area: Rect, panel: &ChartPanel, index: usize) {
-    let Some(point) = panel.points.get(index) else { return };
+    let Some(point) = panel.points.get(index) else {
+        return;
+    };
     let intraday = panel.period.is_intraday();
     let block = Block::default()
         .borders(Borders::ALL)
@@ -1549,26 +1851,45 @@ fn render_candle_detail(frame: &mut Frame, area: Rect, panel: &ChartPanel, index
     let label = Style::default().fg(Color::Gray);
     let mut spans = vec![
         Span::styled("O ", label),
-        Span::styled(format!("{:.2}", point.open), Style::default().fg(Color::White)),
+        Span::styled(
+            format!("{:.2}", point.open),
+            Style::default().fg(Color::White),
+        ),
         Span::raw("  "),
         Span::styled("H ", label),
-        Span::styled(format!("{:.2}", point.high), Style::default().fg(Color::White)),
+        Span::styled(
+            format!("{:.2}", point.high),
+            Style::default().fg(Color::White),
+        ),
         Span::raw("  "),
         Span::styled("L ", label),
-        Span::styled(format!("{:.2}", point.low), Style::default().fg(Color::White)),
+        Span::styled(
+            format!("{:.2}", point.low),
+            Style::default().fg(Color::White),
+        ),
         Span::raw("  "),
         Span::styled("C ", label),
-        Span::styled(format!("{:.2}", point.close), Style::default().fg(close_color)),
+        Span::styled(
+            format!("{:.2}", point.close),
+            Style::default().fg(close_color),
+        ),
         Span::raw("  "),
         Span::styled("Vol ", label),
-        Span::styled(format_volume(point.volume), Style::default().fg(Color::White)),
+        Span::styled(
+            format_volume(point.volume),
+            Style::default().fg(Color::White),
+        ),
     ];
     if let Some(delta) = move_ {
         spans.push(Span::raw("  "));
         spans.push(Span::styled(
             format!("{delta:+.2}"),
             Style::default()
-                .fg(if delta >= 0.0 { Color::Green } else { Color::Red })
+                .fg(if delta >= 0.0 {
+                    Color::Green
+                } else {
+                    Color::Red
+                })
                 .add_modifier(Modifier::BOLD),
         ));
     }
@@ -1577,7 +1898,9 @@ fn render_candle_detail(frame: &mut Frame, area: Rect, panel: &ChartPanel, index
         spans.truncate(11);
     }
     frame.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::default().bg(Color::Black)).block(block),
+        Paragraph::new(Line::from(spans))
+            .style(Style::default().bg(Color::Black))
+            .block(block),
         area,
     );
 }
@@ -1619,7 +1942,9 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCod
                 }
             }
             KeyCode::Enter => {
-                let chosen = guard.search.as_ref().unwrap()[guard.search_selected].0.clone();
+                let chosen = guard.search.as_ref().unwrap()[guard.search_selected]
+                    .0
+                    .clone();
                 guard.search = None;
                 guard.error = None;
                 guard.adding = false;
@@ -1645,45 +1970,50 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCod
     // the stage is cancelled (Esc) or both dates are validated (Enter x2).
     if let Some(stage) = guard.chart_custom_stage {
         match code {
-            KeyCode::Char(c) if c.is_ascii_digit() || c == '-' => {
-                match stage {
-                    ChartCustomStage::Start => guard.chart_custom_start.push(c),
-                    ChartCustomStage::End => guard.chart_custom_end.push(c),
+            KeyCode::Char(c) if c.is_ascii_digit() || c == '-' => match stage {
+                ChartCustomStage::Start => guard.chart_custom_start.push(c),
+                ChartCustomStage::End => guard.chart_custom_end.push(c),
+            },
+            KeyCode::Backspace => match stage {
+                ChartCustomStage::Start => {
+                    guard.chart_custom_start.pop();
                 }
-            }
-            KeyCode::Backspace => {
-                match stage {
-                    ChartCustomStage::Start => { guard.chart_custom_start.pop(); }
-                    ChartCustomStage::End => { guard.chart_custom_end.pop(); }
+                ChartCustomStage::End => {
+                    guard.chart_custom_end.pop();
                 }
-            }
-            KeyCode::Enter => {
-                match stage {
-                    ChartCustomStage::Start => {
-                        if parse_ymd(&guard.chart_custom_start).is_some() {
-                            guard.chart_custom_stage = Some(ChartCustomStage::End);
-                        } else {
-                            guard.error = Some("Invalid start date (expected YYYY-MM-DD)".to_string());
-                        }
-                    }
-                    ChartCustomStage::End => {
-                        let (start, end) = (guard.chart_custom_start.clone(), guard.chart_custom_end.clone());
-                        let valid = parse_ymd(&end).is_some()
-                            && parse_ymd(&start).map(|s| s <= parse_ymd(&end).unwrap()).unwrap_or(false);
-                        if !valid {
-                            guard.error = Some("Invalid end date (must be YYYY-MM-DD, after the start)".to_string());
-                        } else {
-                            guard.chart_custom_stage = None;
-                            if let Some(panel) = &mut guard.chart {
-                                panel.period = ChartPeriod::Custom { start, end };
-                                panel.points.clear();
-                            }
-                            drop(guard);
-                            refresh_chart(state);
-                        }
+            },
+            KeyCode::Enter => match stage {
+                ChartCustomStage::Start => {
+                    if parse_ymd(&guard.chart_custom_start).is_some() {
+                        guard.chart_custom_stage = Some(ChartCustomStage::End);
+                    } else {
+                        guard.error = Some("Invalid start date (expected YYYY-MM-DD)".to_string());
                     }
                 }
-            }
+                ChartCustomStage::End => {
+                    let (start, end) = (
+                        guard.chart_custom_start.clone(),
+                        guard.chart_custom_end.clone(),
+                    );
+                    let valid = parse_ymd(&end).is_some()
+                        && parse_ymd(&start)
+                            .map(|s| s <= parse_ymd(&end).unwrap())
+                            .unwrap_or(false);
+                    if !valid {
+                        guard.error = Some(
+                            "Invalid end date (must be YYYY-MM-DD, after the start)".to_string(),
+                        );
+                    } else {
+                        guard.chart_custom_stage = None;
+                        if let Some(panel) = &mut guard.chart {
+                            panel.period = ChartPeriod::Custom { start, end };
+                            panel.points.clear();
+                        }
+                        drop(guard);
+                        refresh_chart(state);
+                    }
+                }
+            },
             KeyCode::Esc => {
                 // Cancel the custom edition, keep the previous period.
                 guard.chart_custom_stage = None;
@@ -1839,33 +2169,30 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCod
             // Fetch the selected ticker's news and open (or replace) the side panel.
             // Synchronous fetch, like `r` (see DECISIONS.md sections 1 and 12).
             let sym = guard.tickers.get(guard.selected).cloned();
-            match sym {
-                Some(sym) => {
-                    drop(guard);
-                    let client = make_client();
-                    match yahoo::fetch_news(&client, &sym) {
-                        Some(items) => {
-                            let mut guard = state.lock().unwrap();
-                            if items.is_empty() {
-                                guard.news = None;
-                                guard.error = Some(format!("No news found for {}", sym));
-                            } else {
-                                guard.news = Some(NewsPanel { ticker: sym, items });
-                                guard.error = None;
-                            }
-                            // Reset the panel navigation state on a fresh fetch.
-                            guard.news_focus = false;
-                            guard.news_selected = 0;
-                            guard.news_detail = None;
-                        }
-                        None => {
-                            let mut guard = state.lock().unwrap();
+            if let Some(sym) = sym {
+                drop(guard);
+                let client = make_client();
+                match yahoo::fetch_news(&client, &sym) {
+                    Some(items) => {
+                        let mut guard = state.lock().unwrap();
+                        if items.is_empty() {
                             guard.news = None;
-                            guard.error = Some(format!("Failed to fetch news for {}", sym));
+                            guard.error = Some(format!("No news found for {}", sym));
+                        } else {
+                            guard.news = Some(NewsPanel { ticker: sym, items });
+                            guard.error = None;
                         }
+                        // Reset the panel navigation state on a fresh fetch.
+                        guard.news_focus = false;
+                        guard.news_selected = 0;
+                        guard.news_detail = None;
+                    }
+                    None => {
+                        let mut guard = state.lock().unwrap();
+                        guard.news = None;
+                        guard.error = Some(format!("Failed to fetch news for {}", sym));
                     }
                 }
-                None => {}
             }
         }
         // While the chart is focused (Tab), Left/Right move the candle cursor
@@ -1959,11 +2286,11 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCod
         KeyCode::Char(' ') => {
             // Open the bottom detail panel for the selected news item
             // (only while the news panel is focused).
-            if guard.news_focus {
-                if let Some(panel) = &guard.news {
-                    let idx = guard.news_selected.min(panel.items.len().saturating_sub(1));
-                    guard.news_detail = Some(idx);
-                }
+            if guard.news_focus
+                && let Some(panel) = &guard.news
+            {
+                let idx = guard.news_selected.min(panel.items.len().saturating_sub(1));
+                guard.news_detail = Some(idx);
             }
         }
         KeyCode::Char('d') if !guard.adding => {
@@ -1977,7 +2304,11 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCod
                 guard.news_selected = 0;
                 guard.news_detail = None;
                 // Same for the chart panel.
-                let chart_stale = guard.chart.as_ref().map(|p| !guard.tickers.contains(&p.ticker)).unwrap_or(false);
+                let chart_stale = guard
+                    .chart
+                    .as_ref()
+                    .map(|p| !guard.tickers.contains(&p.ticker))
+                    .unwrap_or(false);
                 if chart_stale {
                     guard.chart = None;
                     guard.chart_focus = false;
@@ -2016,7 +2347,8 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCod
                         .filter(|(sym, _)| seen.insert(sym.clone()))
                         .collect();
                     if deduped.is_empty() {
-                        guard.error = Some(format!("Unknown ticker '{}' — no candidates found", ticker));
+                        guard.error =
+                            Some(format!("Unknown ticker '{}' — no candidates found", ticker));
                     } else {
                         guard.search = Some(deduped);
                         guard.search_selected = 0;
@@ -2053,10 +2385,8 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCod
                 guard.input.push(c);
             }
         }
-        KeyCode::Backspace => {
-            if guard.adding {
-                guard.input.pop();
-            }
+        KeyCode::Backspace if guard.adding => {
+            guard.input.pop();
         }
         _ => {}
     }
@@ -2071,7 +2401,10 @@ fn main() {
     tickers.extend(std::env::args().skip(1));
     // If the list is empty, use the default tickers.
     if tickers.is_empty() {
-        tickers = yahoo::DEFAULT_TICKERS.iter().map(|s| s.to_string()).collect();
+        tickers = yahoo::DEFAULT_TICKERS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
     }
     // Remove duplicate tickers (case-insensitive), preserving order.
     tickers = dedupe_tickers(tickers);
@@ -2112,7 +2445,12 @@ fn main() {
     // Terminal initialization.
     enable_raw_mode().unwrap();
     let mut terminal = Terminal::new(CrosstermBackend::new(std::io::stdout())).unwrap();
-    crossterm::execute!(std::io::stdout(), EnterAlternateScreen, Clear(crossterm::terminal::ClearType::All)).unwrap();
+    crossterm::execute!(
+        std::io::stdout(),
+        EnterAlternateScreen,
+        Clear(crossterm::terminal::ClearType::All)
+    )
+    .unwrap();
 
     // Initial synchronous fetch so the table is populated immediately.
     fetch_and_update(&state);
@@ -2127,18 +2465,22 @@ fn main() {
     loop {
         terminal.draw(|f| render(f, &state)).unwrap();
 
-        if event::poll(Duration::from_millis(100)).unwrap() {
-            if let Event::Key(key) = event::read().unwrap() {
-                if handle_key(&state, &quit, key.code) {
-                    break;
-                }
-            }
+        if event::poll(Duration::from_millis(100)).unwrap()
+            && let Event::Key(key) = event::read().unwrap()
+            && handle_key(&state, &quit, key.code)
+        {
+            break;
         }
     }
 
     // Terminal cleanup: re-create a stdout handle for cleanup commands.
     disable_raw_mode().unwrap();
-    crossterm::execute!(std::io::stdout(), LeaveAlternateScreen, Clear(crossterm::terminal::ClearType::All)).unwrap();
+    crossterm::execute!(
+        std::io::stdout(),
+        LeaveAlternateScreen,
+        Clear(crossterm::terminal::ClearType::All)
+    )
+    .unwrap();
 
     handle.join().unwrap();
 }
@@ -2168,8 +2510,18 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
     } else {
         0
     };
-    let footer_area = Rect::new(0, size.height.saturating_sub(footer_height), size.width, footer_height);
-    let article_area = Rect::new(0, footer_area.y.saturating_sub(article_height), size.width, article_height);
+    let footer_area = Rect::new(
+        0,
+        size.height.saturating_sub(footer_height),
+        size.width,
+        footer_height,
+    );
+    let article_area = Rect::new(
+        0,
+        footer_area.y.saturating_sub(article_height),
+        size.width,
+        article_height,
+    );
     // Chart panel (opened with `g`): sits just above the article area and
     // takes **all** the leftover rows, so the table keeps exactly the space
     // it needs: borders (2) + header (1) + up to 8 ticker rows (fewer if the
@@ -2183,11 +2535,12 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
     let table_min_height = (quotes.len() as u16).min(8) + 3;
     let chart_min_height = table_min_height + 4;
     let has_candles = guard.chart.as_ref().is_some_and(|p| !p.points.is_empty());
-    let detail_height: u16 = if guard.chart_focus && has_candles && article_area.y >= chart_min_height + 3 {
-        3
-    } else {
-        0
-    };
+    let detail_height: u16 =
+        if guard.chart_focus && has_candles && article_area.y >= chart_min_height + 3 {
+            3
+        } else {
+            0
+        };
     let chart_height: u16 = if guard.chart.is_some() && article_area.y >= chart_min_height {
         article_area.y - table_min_height - detail_height
     } else {
@@ -2198,7 +2551,12 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
     // chart starts).
     let chart_area = Rect::new(0, table_min_height, size.width, chart_height);
     let detail_area = if chart_height > 0 && detail_height > 0 {
-        Rect::new(0, table_min_height + chart_height, size.width, detail_height)
+        Rect::new(
+            0,
+            table_min_height + chart_height,
+            size.width,
+            detail_height,
+        )
     } else {
         Rect::default()
     };
@@ -2226,55 +2584,85 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
     // box, see DECISIONS.md §17). Each optional column is 10 cells wide.
     type CellFn = fn(&Quote) -> (String, Style);
     let optional: [(&str, CellFn); 7] = [
-        ("Close", |q| (format!("{:.2}", q.previous_close), Style::default().fg(Color::Gray))),
-        ("Open", |q| (format_opt(q.open, 2), Style::default().fg(Color::White))),
-        ("High", |q| (format_opt(q.day_high, 2), Style::default().fg(Color::White))),
-        ("Low", |q| (format_opt(q.day_low, 2), Style::default().fg(Color::White))),
-        ("Volume", |q| (format_volume(q.volume.unwrap_or(0.0)), Style::default().fg(Color::White))),
-        ("52wH", |q| (format_opt(q.fifty_two_high, 2), Style::default().fg(Color::Gray))),
-        ("52wL", |q| (format_opt(q.fifty_two_low, 2), Style::default().fg(Color::Gray))),
+        ("Close", |q| {
+            (
+                format!("{:.2}", q.previous_close),
+                Style::default().fg(Color::Gray),
+            )
+        }),
+        ("Open", |q| {
+            (format_opt(q.open, 2), Style::default().fg(Color::White))
+        }),
+        ("High", |q| {
+            (format_opt(q.day_high, 2), Style::default().fg(Color::White))
+        }),
+        ("Low", |q| {
+            (format_opt(q.day_low, 2), Style::default().fg(Color::White))
+        }),
+        ("Volume", |q| {
+            (
+                format_volume(q.volume.unwrap_or(0.0)),
+                Style::default().fg(Color::White),
+            )
+        }),
+        ("52wH", |q| {
+            (
+                format_opt(q.fifty_two_high, 2),
+                Style::default().fg(Color::Gray),
+            )
+        }),
+        ("52wL", |q| {
+            (
+                format_opt(q.fifty_two_low, 2),
+                Style::default().fg(Color::Gray),
+            )
+        }),
     ];
     let n_optional = fit_optional_columns(table_area.width, optional.len());
 
     let table = Table::new(
-        quotes.iter().map(|q| {
-            let is_selected = selected_ticker.as_deref() == Some(q.symbol.as_str());
-            let ticker_text = if is_selected {
-                format!("> {}", q.symbol)
-            } else {
-                q.symbol.clone()
-            };
-            let mut cells = vec![
-                Cell::new(ticker_text).style(
-                    if is_selected {
-                        Style::default().fg(Color::Black).bg(Color::LightBlue).add_modifier(Modifier::BOLD)
+        quotes
+            .iter()
+            .map(|q| {
+                let is_selected = selected_ticker.as_deref() == Some(q.symbol.as_str());
+                let ticker_text = if is_selected {
+                    format!("> {}", q.symbol)
+                } else {
+                    q.symbol.clone()
+                };
+                let mut cells = vec![
+                    Cell::new(ticker_text).style(if is_selected {
+                        Style::default()
+                            .fg(Color::Black)
+                            .bg(Color::LightBlue)
+                            .add_modifier(Modifier::BOLD)
                     } else {
                         Style::default().fg(Color::Cyan)
-                    }
-                ),
-                Cell::new(format!("{:.2}", q.price)).style(Style::default().fg(Color::White)),
-                Cell::new(format!("{:+.2}", q.delta())).style(
-                    if q.delta() >= 0.0 {
-                        Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+                    }),
+                    Cell::new(format!("{:.2}", q.price)).style(Style::default().fg(Color::White)),
+                    Cell::new(format!("{:+.2}", q.delta())).style(if q.delta() >= 0.0 {
+                        Style::default()
+                            .fg(Color::Green)
+                            .add_modifier(Modifier::BOLD)
                     } else {
                         Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
-                    }
-                ),
-                Cell::new(format!("{:+.2}%", q.pct())).style(
-                    if q.pct() >= 0.0 {
+                    }),
+                    Cell::new(format!("{:+.2}%", q.pct())).style(if q.pct() >= 0.0 {
                         Style::default().fg(Color::Green)
                     } else {
                         Style::default().fg(Color::Red)
-                    }
-                ),
-            ];
-            for (_, cell_fn) in optional.iter().take(n_optional) {
-                let (text, style) = cell_fn(q);
-                cells.push(Cell::new(text).style(style));
-            }
-            Row::new(cells)
-        }).collect::<Vec<_>>(),
-        std::iter::once(12u16).chain(std::iter::repeat(10).take(3 + n_optional)).collect::<Vec<_>>(),
+                    }),
+                ];
+                for (_, cell_fn) in optional.iter().take(n_optional) {
+                    let (text, style) = cell_fn(q);
+                    cells.push(Cell::new(text).style(style));
+                }
+                Row::new(cells)
+            })
+            .collect::<Vec<_>>(),
+        std::iter::once(12u16)
+            .chain(std::iter::repeat_n(10, 3 + n_optional))
+            .collect::<Vec<_>>(),
     )
     .header(Row::new(
         ["Ticker", "Price", "Δ", "Δ%"]
@@ -2283,119 +2671,150 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
             .map(|h| Cell::new(h).style(Style::default().fg(Color::LightBlue)))
             .collect::<Vec<_>>(),
     ))
-    .block(Block::default().borders(Borders::ALL).title("Stock prices — Yahoo Finance"));
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title("Stock prices — Yahoo Finance"),
+    );
 
     frame.render_widget(table, table_area);
 
     // Chart panel (toggled with `g`): braille line chart + date axis, plus the
     // candle detail strip while the chart has the focus (Tab).
-    if chart_height > 0 {
-        if let Some(panel) = &guard.chart {
-            let cursor = if guard.chart_focus {
-                chart_cursor_index(&panel.points, guard.chart_cursor)
-            } else {
-                None
-            };
-            render_chart(frame, chart_area, panel, cursor, guard.chart_focus);
-            if detail_area.height > 0 {
-                if let Some(index) = cursor {
-                    render_candle_detail(frame, detail_area, panel, index);
-                }
-            }
+    if chart_height > 0
+        && let Some(panel) = &guard.chart
+    {
+        let cursor = if guard.chart_focus {
+            chart_cursor_index(&panel.points, guard.chart_cursor)
+        } else {
+            None
+        };
+        render_chart(frame, chart_area, panel, cursor, guard.chart_focus);
+        if detail_area.height > 0
+            && let Some(index) = cursor
+        {
+            render_candle_detail(frame, detail_area, panel, index);
         }
     }
 
     // News side panel (opened with `n`): a list of titles, rendered to the
     // right of the table. Tab focuses it (yellow border), Up/Down move the
     // selection (highlighted row), Space opens the bottom article detail.
-    if news_width > 0 {
-        if let Some(panel) = &guard.news {
-            let focused = guard.news_focus;
-            let block = Block::default()
-                .borders(Borders::ALL)
-                .title(if focused {
-                    format!("News \u{2014} {} [\u{2191}/\u{2193}: move, Space: detail]", panel.ticker)
-                } else {
-                    format!("News \u{2014} {} (Tab: focus)", panel.ticker)
-                })
-                .border_style(if focused {
-                    Style::default().fg(Color::LightYellow)
-                } else {
+    if news_width > 0
+        && let Some(panel) = &guard.news
+    {
+        let focused = guard.news_focus;
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(if focused {
+                format!(
+                    "News \u{2014} {} [\u{2191}/\u{2193}: move, Space: detail]",
+                    panel.ticker
+                )
+            } else {
+                format!("News \u{2014} {} (Tab: focus)", panel.ticker)
+            })
+            .border_style(if focused {
+                Style::default().fg(Color::LightYellow)
+            } else {
+                Style::default()
+            })
+            .style(Style::default().bg(Color::Black));
+
+        let inner = news_width.saturating_sub(2) as usize;
+        let mut lines: Vec<Line> = Vec::new();
+        for (i, item) in panel.items.iter().enumerate() {
+            let selected = focused && i == guard.news_selected;
+            let marker = if selected { ">" } else { " " };
+            lines.push(Line::from(vec![
+                Span::raw(format!("{}{:>2}. ", marker, i + 1)).style(
                     Style::default()
-                })
-                .style(Style::default().bg(Color::Black));
-
-            let inner = news_width.saturating_sub(2) as usize;
-            let mut lines: Vec<Line> = Vec::new();
-            for (i, item) in panel.items.iter().enumerate() {
-                let selected = focused && i == guard.news_selected;
-                let marker = if selected { ">" } else { " " };
-                lines.push(Line::from(vec![
-                    Span::raw(format!("{}{:>2}. ", marker, i + 1)).style(
-                        Style::default().fg(Color::LightBlue).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::raw(truncate(&item.title, inner.saturating_sub(5))).style(
-                        if selected {
-                            Style::default().fg(Color::Black).bg(Color::LightBlue).add_modifier(Modifier::BOLD)
-                        } else {
-                            Style::default().fg(Color::White)
-                        },
-                    ),
-                ]));
-                let meta = match (&item.publisher, item.publish_time) {
-                    (Some(p), Some(ts)) => format!("{} \u{2014} {}", p, format_age(ts)),
-                    (Some(p), None) => p.clone(),
-                    (None, Some(ts)) => format_age(ts),
-                    (None, None) => String::new(),
-                };
-                lines.push(Line::from(Span::raw(format!("    {}", meta))).style(Style::default().fg(Color::Gray)));
-            }
-            if lines.is_empty() {
-                lines.push(Line::from(Span::raw("No news found")).style(Style::default().fg(Color::Gray)));
-            }
-
-            // `.wrap()` wraps long titles inside the panel instead of clipping.
-            frame.render_widget(Paragraph::new(Text::from(lines)).wrap(ratatui::widgets::Wrap { trim: true }).block(block), news_area);
+                        .fg(Color::LightBlue)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(truncate(&item.title, inner.saturating_sub(5))).style(if selected {
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::LightBlue)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::White)
+                }),
+            ]));
+            let meta = match (&item.publisher, item.publish_time) {
+                (Some(p), Some(ts)) => format!("{} \u{2014} {}", p, format_age(ts)),
+                (Some(p), None) => p.clone(),
+                (None, Some(ts)) => format_age(ts),
+                (None, None) => String::new(),
+            };
+            lines.push(
+                Line::from(Span::raw(format!("    {}", meta)))
+                    .style(Style::default().fg(Color::Gray)),
+            );
         }
+        if lines.is_empty() {
+            lines.push(
+                Line::from(Span::raw("No news found")).style(Style::default().fg(Color::Gray)),
+            );
+        }
+
+        // `.wrap()` wraps long titles inside the panel instead of clipping.
+        frame.render_widget(
+            Paragraph::new(Text::from(lines))
+                .wrap(ratatui::widgets::Wrap { trim: true })
+                .block(block),
+            news_area,
+        );
     }
 
     // Bottom article detail panel (Space while the news panel is focused).
-    if article_height > 0 {
-        if let (Some(idx), Some(panel)) = (guard.news_detail, &guard.news) {
-            if let Some(item) = panel.items.get(idx) {
-                let block = Block::default()
-                    .borders(Borders::ALL)
-                    .title(format!("Article {}+1/{} (Esc: close)", idx + 1, panel.items.len()))
-                    .style(Style::default().bg(Color::Black));
+    if article_height > 0
+        && let (Some(idx), Some(panel)) = (guard.news_detail, &guard.news)
+        && let Some(item) = panel.items.get(idx)
+    {
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(
+                "Article {}+1/{} (Esc: close)",
+                idx + 1,
+                panel.items.len()
+            ))
+            .style(Style::default().bg(Color::Black));
 
-                let meta = match (&item.publisher, item.publish_time) {
-                    (Some(p), Some(ts)) => format!("{} \u{2014} {}", p, format_age(ts)),
-                    (Some(p), None) => p.clone(),
-                    (None, Some(ts)) => format_age(ts),
-                    (None, None) => String::new(),
-                };
-                let mut lines: Vec<Line> = Vec::new();
-                lines.push(Line::from(Span::styled(
-                    item.title.clone(),
-                    Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
-                )));
-                lines.push(Line::from(Span::raw(meta)).style(Style::default().fg(Color::Gray)));
-                if let Some(summary) = &item.summary {
-                    lines.push(Line::from(Span::raw(summary.clone())).style(Style::default().fg(Color::White)));
-                }
-                if let Some(link) = &item.link {
-                    lines.push(Line::from(Span::styled(
-                        link.clone(),
-                        Style::default().fg(Color::Cyan).add_modifier(Modifier::UNDERLINED),
-                    )));
-                }
-
-                frame.render_widget(
-                    Paragraph::new(Text::from(lines)).wrap(ratatui::widgets::Wrap { trim: true }).block(block),
-                    article_area,
-                );
-            }
+        let meta = match (&item.publisher, item.publish_time) {
+            (Some(p), Some(ts)) => format!("{} \u{2014} {}", p, format_age(ts)),
+            (Some(p), None) => p.clone(),
+            (None, Some(ts)) => format_age(ts),
+            (None, None) => String::new(),
+        };
+        let mut lines: Vec<Line> = Vec::new();
+        lines.push(Line::from(Span::styled(
+            item.title.clone(),
+            Style::default()
+                .fg(Color::White)
+                .add_modifier(Modifier::BOLD),
+        )));
+        lines.push(Line::from(Span::raw(meta)).style(Style::default().fg(Color::Gray)));
+        if let Some(summary) = &item.summary {
+            lines.push(
+                Line::from(Span::raw(summary.clone())).style(Style::default().fg(Color::White)),
+            );
         }
+        if let Some(link) = &item.link {
+            lines.push(Line::from(Span::styled(
+                link.clone(),
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::UNDERLINED),
+            )));
+        }
+
+        frame.render_widget(
+            Paragraph::new(Text::from(lines))
+                .wrap(ratatui::widgets::Wrap { trim: true })
+                .block(block),
+            article_area,
+        );
     }
 
     // Footer: error message, input prompt (add mode), search hints or key hints.
@@ -2406,8 +2825,11 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
         );
     } else if guard.adding {
         frame.render_widget(
-            Paragraph::new(format!("Ticker to add: {} (Enter: confirm, Esc: cancel)", guard.input))
-                .style(Style::default().fg(Color::LightYellow)),
+            Paragraph::new(format!(
+                "Ticker to add: {} (Enter: confirm, Esc: cancel)",
+                guard.input
+            ))
+            .style(Style::default().fg(Color::LightYellow)),
             footer_area,
         );
     } else if guard.search.is_some() {
@@ -2444,7 +2866,10 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
         }
         if !guard.failed_tickers.is_empty() {
             // Some tickers failed during the last fetch: show them instead of the timestamp.
-            text.push_str(&format!("⚠ No data for: {}", guard.failed_tickers.join(", ")));
+            text.push_str(&format!(
+                "⚠ No data for: {}",
+                guard.failed_tickers.join(", ")
+            ));
         } else {
             match guard.last_update {
                 Some(t) => {
@@ -2474,14 +2899,23 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
             .borders(Borders::ALL)
             .style(Style::default().bg(Color::Black));
 
-        let lines: Vec<Line> = candidates.iter().enumerate().map(|(i, (sym, name))| {
-            let style = if i == guard.search_selected {
-                Style::default().fg(Color::Black).bg(Color::LightBlue).add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::White)
-            };
-            Line::from(vec![Span::raw(format!(" {}  {:<12}{}", i + 1, sym, name)).style(style)])
-        }).collect();
+        let lines: Vec<Line> = candidates
+            .iter()
+            .enumerate()
+            .map(|(i, (sym, name))| {
+                let style = if i == guard.search_selected {
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::LightBlue)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                Line::from(vec![
+                    Span::raw(format!(" {}  {:<12}{}", i + 1, sym, name)).style(style),
+                ])
+            })
+            .collect();
 
         let paragraph = Paragraph::new(Text::from(lines)).block(block);
         frame.render_widget(paragraph, area);
@@ -2495,7 +2929,9 @@ mod tests {
 
     #[test]
     fn config_yaml_roundtrip() {
-        let config = Config { tickers: vec!["AAPL".to_string(), "MSFT".to_string()] };
+        let config = Config {
+            tickers: vec!["AAPL".to_string(), "MSFT".to_string()],
+        };
         let yaml = to_string(&config).unwrap();
         let parsed: Config = from_str(&yaml).unwrap();
         assert_eq!(parsed.tickers, config.tickers);
@@ -2548,7 +2984,10 @@ mod tests {
         let d = days_from_civil(2024, 7, 15);
         assert_eq!(axis_tick_label(d * 86400, false, 90 * 86400), "07-15");
         // Long span (years): year-month.
-        assert_eq!(axis_tick_label(d * 86400, false, 5 * 365 * 86400), "2024-07");
+        assert_eq!(
+            axis_tick_label(d * 86400, false, 5 * 365 * 86400),
+            "2024-07"
+        );
     }
 
     #[test]
@@ -2575,7 +3014,11 @@ mod tests {
         // Degenerate inputs must not panic.
         assert!(braille_chart(&[1.0], 10, 3).is_empty());
         assert!(braille_chart(&[], 0, 0).is_empty());
-        assert!(braille_chart(&[5.0; 10], 10, 3).iter().all(|r| r.contains('\u{2880}') || !r.is_empty()));
+        assert!(
+            braille_chart(&[5.0; 10], 10, 3)
+                .iter()
+                .all(|r| r.contains('\u{2880}') || !r.is_empty())
+        );
     }
 
     /// Builds a candle with open/high/low/close for the canvas tests.
@@ -2592,10 +3035,18 @@ mod tests {
 
     #[test]
     fn canvas_price_line_and_overlays() {
-        let values: Vec<f64> = (0..120).map(|i| 100.0 + (i as f64 * 0.2).sin() * 5.0).collect();
+        let values: Vec<f64> = (0..120)
+            .map(|i| 100.0 + (i as f64 * 0.2).sin() * 5.0)
+            .collect();
         let points: Vec<yahoo::ChartPoint> = (0..120).map(|i| chart_candle(values[i])).collect();
         let mut canvas = ChartCanvas::new(30, 6);
-        draw_price_line(&mut canvas, &values, 94.0, 106.0, Style::default().fg(Color::Green));
+        draw_price_line(
+            &mut canvas,
+            &values,
+            94.0,
+            106.0,
+            Style::default().fg(Color::Green),
+        );
         let pivots = analysis::swing_pivots(&points, analysis::PIVOT_LOOKBACK);
         let levels = analysis::support_resistance_levels(&points, &pivots);
         draw_levels(&mut canvas, &levels, 94.0, 106.0);
@@ -2639,9 +3090,18 @@ mod tests {
         // One line per cell row, full width.
         let lines = canvas.lines();
         assert_eq!(lines.len(), 6);
-        assert!(lines.iter().all(|l| l.spans.iter().map(|s| s.content.chars().count()).sum::<usize>() == 30));
+        assert!(lines.iter().all(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.content.chars().count())
+                .sum::<usize>()
+                == 30
+        }));
         // The price line must have drawn something.
-        let glyphs: String = lines.iter().flat_map(|l| l.spans.iter().flat_map(|s| s.content.chars())).collect();
+        let glyphs: String = lines
+            .iter()
+            .flat_map(|l| l.spans.iter().flat_map(|s| s.content.chars()))
+            .collect();
         assert!(glyphs.chars().any(|c| c != '\u{2800}'));
         // Degenerate canvas: nothing panics, nothing drawn.
         let mut empty = ChartCanvas::new(0, 0);
@@ -2710,7 +3170,8 @@ mod tests {
     fn focused_chart_renders_the_candle_detail() {
         let state = AppState::new(vec!["AAPL".to_string()]);
         let state = Mutex::new(state);
-        let points: Vec<yahoo::ChartPoint> = (0..5).map(|i| chart_candle(100.0 + i as f64)).collect();
+        let points: Vec<yahoo::ChartPoint> =
+            (0..5).map(|i| chart_candle(100.0 + i as f64)).collect();
         state.lock().unwrap().chart = Some(test_chart_panel("AAPL", points));
 
         // Unfocused: no crosshair, no detail strip.
@@ -2723,7 +3184,10 @@ mod tests {
         state.lock().unwrap().chart_cursor = 4;
         let rows = render_rows(&state, 80, 20);
         // The strip's title row carries the position and the candle's date.
-        let at = rows.iter().position(|r| r.contains("Candle 5/5")).expect("the detail title");
+        let at = rows
+            .iter()
+            .position(|r| r.contains("Candle 5/5"))
+            .expect("the detail title");
         let title = &rows[at];
         assert!(title.contains("1970-01-01"), "{title}");
         // The strip sits *below* the chart, which keeps its own bottom border
@@ -2731,7 +3195,10 @@ mod tests {
         assert!(rows[at - 1].starts_with('\u{2514}'), "{}", rows[at - 1]);
         assert!(rows[at - 2].contains("1970-01-01"), "{}", rows[at - 2]);
         // Its content row carries the cursor candle's OHLC.
-        let detail = rows.iter().find(|r| r.contains("O ") && r.contains("H ")).expect("the OHLC row");
+        let detail = rows
+            .iter()
+            .find(|r| r.contains("O ") && r.contains("H "))
+            .expect("the OHLC row");
         assert!(detail.contains("104.00"), "{detail}");
         // The cursor candle has no volume in this fixture: the field is hidden.
         assert!(!detail.contains("Vol"), "{detail}");
@@ -2742,17 +3209,24 @@ mod tests {
         state.lock().unwrap().chart_cursor = 2;
         let rows = render_rows(&state, 80, 20);
         assert!(rows.iter().any(|r| r.contains("Candle 3/5")));
-        let detail = rows.iter().find(|r| r.contains("O ") && r.contains("H ")).expect("the OHLC row");
+        let detail = rows
+            .iter()
+            .find(|r| r.contains("O ") && r.contains("H "))
+            .expect("the OHLC row");
         assert!(detail.contains("102.00"), "{detail}");
 
         // A series carrying volume shows the volume field (and the move
         // against the previous candle).
-        let points: Vec<yahoo::ChartPoint> =
-            (0..5).map(|i| volume_chart_candle(100.0, 101.0 + i as f64, 1_500_000.0)).collect();
+        let points: Vec<yahoo::ChartPoint> = (0..5)
+            .map(|i| volume_chart_candle(100.0, 101.0 + i as f64, 1_500_000.0))
+            .collect();
         state.lock().unwrap().chart = Some(test_chart_panel("AAPL", points));
         state.lock().unwrap().chart_cursor = 3;
         let rows = render_rows(&state, 80, 20);
-        let detail = rows.iter().find(|r| r.contains("O ") && r.contains("H ")).expect("the OHLC row");
+        let detail = rows
+            .iter()
+            .find(|r| r.contains("O ") && r.contains("H "))
+            .expect("the OHLC row");
         assert!(detail.contains("Vol 1.50M"), "{detail}");
         assert!(detail.contains("+1.00"), "{detail}");
     }
@@ -2763,7 +3237,8 @@ mod tests {
     fn tab_cycles_the_focus_and_arrows_move_the_chart_cursor() {
         let state = Arc::new(Mutex::new(AppState::new(vec!["AAPL".to_string()])));
         let quit = Arc::new(QuitSignal::default());
-        let points: Vec<yahoo::ChartPoint> = (0..5).map(|i| chart_candle(100.0 + i as f64)).collect();
+        let points: Vec<yahoo::ChartPoint> =
+            (0..5).map(|i| chart_candle(100.0 + i as f64)).collect();
         state.lock().unwrap().chart = Some(test_chart_panel("AAPL", points.clone()));
 
         // Table -> chart (the news panel is closed): the cursor parks on the
@@ -2778,24 +3253,35 @@ mod tests {
         for _ in 0..10 {
             handle_key(&state, &quit, KeyCode::Left);
         }
-        assert_eq!(state.lock().unwrap().chart_cursor, 0, "clamped at the first candle");
+        assert_eq!(
+            state.lock().unwrap().chart_cursor,
+            0,
+            "clamped at the first candle"
+        );
         handle_key(&state, &quit, KeyCode::Right);
         assert_eq!(state.lock().unwrap().chart_cursor, 1);
         for _ in 0..10 {
             handle_key(&state, &quit, KeyCode::Right);
         }
-        assert_eq!(state.lock().unwrap().chart_cursor, 4, "clamped at the last candle");
+        assert_eq!(
+            state.lock().unwrap().chart_cursor,
+            4,
+            "clamped at the last candle"
+        );
 
         // Tab leaves the chart, then closes it on the next Esc.
         handle_key(&state, &quit, KeyCode::Tab);
         assert!(!state.lock().unwrap().chart_focus);
-        assert!(handle_key(&state, &quit, KeyCode::Esc) == false);
+        assert!(!handle_key(&state, &quit, KeyCode::Esc));
         assert!(state.lock().unwrap().chart.is_none());
 
         // With the news panel open as well, Tab cycles table -> news -> chart.
         {
             let mut guard = state.lock().unwrap();
-            guard.news = Some(NewsPanel { ticker: "AAPL".to_string(), items: Vec::new() });
+            guard.news = Some(NewsPanel {
+                ticker: "AAPL".to_string(),
+                items: Vec::new(),
+            });
             guard.chart = Some(test_chart_panel("AAPL", points));
         }
         handle_key(&state, &quit, KeyCode::Tab);
@@ -2810,7 +3296,8 @@ mod tests {
 
     #[test]
     fn chart_cursor_clamps_to_the_series() {
-        let points: Vec<yahoo::ChartPoint> = (0..3).map(|i| chart_candle(100.0 + i as f64)).collect();
+        let points: Vec<yahoo::ChartPoint> =
+            (0..3).map(|i| chart_candle(100.0 + i as f64)).collect();
         // An out-of-range cursor (a period or ticker change replaced the
         // series) clamps to the last candle instead of panicking.
         assert_eq!(chart_cursor_index(&points, 99), Some(2));
@@ -2851,25 +3338,40 @@ mod tests {
         draw_volume_histogram(&mut bars_only, &hist);
         let lines = bars_only.lines();
         assert_eq!(lines.len(), 12);
-        assert!(lines.iter().all(|l| l.spans.iter().map(|s| s.content.chars().count()).sum::<usize>() == 20));
+        assert!(lines.iter().all(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.content.chars().count())
+                .sum::<usize>()
+                == 20
+        }));
         // The band is the bottom 20 % of the sub-rows: 48 sub-rows -> 10,
         // starting at sub-row 38, i.e. cell row 9.
         let gh = 12 * 4;
         let band = (gh as f64 * analysis::VOLUME_BAND_PCT).round() as usize;
         let first_band_row = (gh - band) / 4;
         assert!(
-            lines[..first_band_row]
+            lines[..first_band_row].iter().all(|l| l
+                .spans
                 .iter()
-                .all(|l| l.spans.iter().flat_map(|s| s.content.chars()).all(|c| c == '\u{2800}')),
+                .flat_map(|s| s.content.chars())
+                .all(|c| c == '\u{2800}')),
             "the histogram stays in its bottom band"
         );
-        let bar_cells = lines[gh / 4 - 1].spans.iter().filter(|s| s.style.fg.is_some()).count();
+        let bar_cells = lines[gh / 4 - 1]
+            .spans
+            .iter()
+            .filter(|s| s.style.fg.is_some())
+            .count();
         assert!(bar_cells > 0, "the bars carry a colour");
 
         // The Fibonacci grid rides the price scale: three full-width rules.
         let levels = analysis::fibonacci_retracements(&points).expect("a range to retrace");
         let lo = points.iter().map(|p| p.low).fold(f64::INFINITY, f64::min);
-        let hi = points.iter().map(|p| p.high).fold(f64::NEG_INFINITY, f64::max);
+        let hi = points
+            .iter()
+            .map(|p| p.high)
+            .fold(f64::NEG_INFINITY, f64::max);
         let mut canvas = ChartCanvas::new(20, 12);
         draw_fib_levels(&mut canvas, &levels, lo, hi);
         let rules = canvas
@@ -2894,4 +3396,3 @@ mod tests {
         assert!(empty.cells().is_empty());
     }
 }
-

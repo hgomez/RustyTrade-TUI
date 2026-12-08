@@ -1,0 +1,80 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Read-only GITHUB_TOKEN: no job needs more.
+permissions:
+  contents: read
+
+jobs:
+  # Job 1: build, tests and formatting
+  build_and_test:
+    name: Build, Test & Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        # rustup is preinstalled on GitHub-hosted runners; no need for a
+        # third-party action that would download the toolchain from a mutable
+        # source. Pinned version so CI matches the local toolchain (edition
+        # 2024 requires Rust >= 1.85).
+        run: |
+          rustup toolchain install 1.100 --profile minimal --component rustfmt,clippy
+          rustup default 1.100
+
+      - name: Install Linux dev libraries
+        # reqwest's native-tls backend builds openssl-sys against the system
+        # OpenSSL; both packages ship in the runner image, but pinning them
+        # explicitly keeps CI independent of the image contents.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Build
+        run: cargo build --verbose
+
+      # Unit + pure-analysis tests only; the live network tests (Yahoo
+      # endpoints) are #[ignore]-marked and never run in CI (no guaranteed
+      # network egress, no stable Yahoo availability). Run them locally with
+      # `cargo test -- --include-ignored`.
+      - name: Run tests
+        run: cargo test --verbose
+
+      - name: Lint with Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+  # Job 2: security audit (independent job for clarity)
+  security_audit:
+    name: Security Audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Rustsec Audit
+        # No ignore file in this repository: any advisory fails the gate.
+        run: cargo audit
+
+  # Job 3: CI/CD security gate (plumber)
+  # Lives in its own workflow (.github/workflows/plumber.yml): it runs the
+  # official getplumber/plumber action, gated at 90 points, and publishes
+  # the score badge (score-push).

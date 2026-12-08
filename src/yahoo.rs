@@ -105,14 +105,22 @@ pub fn fetch(client: &Client, tickers: &[String], should_stop: impl Fn() -> bool
     let mut failed = Vec::new();
     for t in tickers {
         if should_stop() {
-            return FetchResult { quotes, failed, aborted: true };
+            return FetchResult {
+                quotes,
+                failed,
+                aborted: true,
+            };
         }
         match fetch_one(client, t) {
             Some(q) => quotes.push(q),
             None => failed.push(t.clone()),
         }
     }
-    FetchResult { quotes, failed, aborted: false }
+    FetchResult {
+        quotes,
+        failed,
+        aborted: false,
+    }
 }
 
 /// Fetches a single quote from the `v8/finance/chart` endpoint.
@@ -178,7 +186,10 @@ pub struct ChartPoint {
 /// Parameters of the requested chart window (sent to the chart endpoint).
 pub enum ChartSpec {
     /// Relative window: `interval` + `range` (e.g. `("5m", "1d")`).
-    Range { interval: &'static str, range: &'static str },
+    Range {
+        interval: &'static str,
+        range: &'static str,
+    },
     /// Explicit window in Unix seconds (custom start/end dates).
     Custom { period1: i64, period2: i64 },
 }
@@ -234,11 +245,11 @@ pub fn fetch_chart(client: &Client, symbol: &str, spec: &ChartSpec) -> Option<Ve
     for (i, ts) in timestamps.iter().enumerate() {
         let Some(ts) = ts.as_i64() else { continue };
         // Null closes keep index alignment with the timestamps array.
-        let Some(close) = closes.get(i).and_then(|v| v.as_f64()) else { continue };
-        // A null/missing open/high/low mirrors the close (D-020 port).
-        let mirror = |series: &Vec<Value>| {
-            series.get(i).and_then(|v| v.as_f64()).unwrap_or(close)
+        let Some(close) = closes.get(i).and_then(|v| v.as_f64()) else {
+            continue;
         };
+        // A null/missing open/high/low mirrors the close (D-020 port).
+        let mirror = |series: &Vec<Value>| series.get(i).and_then(|v| v.as_f64()).unwrap_or(close);
         points.push(ChartPoint {
             timestamp: ts,
             open: mirror(&opens),
@@ -281,10 +292,13 @@ pub fn search_by_name(client: &Client, query: &str) -> Option<Vec<(String, Strin
     // The structure is quotes — JSON Pointer is used for access.
     let quotes = value.pointer("/quotes")?;
     let array = quotes.as_array()?;
-    let candidates: Vec<(String, String)> = array.iter()
+    let candidates: Vec<(String, String)> = array
+        .iter()
         .filter_map(|q| {
             let symbol = q.get("symbol")?.as_str()?;
-            let name = q.get("shortname")?.as_str()
+            let name = q
+                .get("shortname")?
+                .as_str()
                 .or_else(|| q.get("longname")?.as_str())?;
             Some((symbol.to_string(), name.to_string()))
         })
@@ -318,7 +332,10 @@ pub fn fetch_news(client: &Client, ticker: &str) -> Option<Vec<NewsItem>> {
             let summary = uuid.as_ref().and_then(|u| summaries.get(u)).cloned();
             Some(NewsItem {
                 title,
-                publisher: n.get("publisher").and_then(|v| v.as_str()).map(String::from),
+                publisher: n
+                    .get("publisher")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
                 link: n.get("link").and_then(|v| v.as_str()).map(String::from),
                 publish_time: n.get("providerPublishTime").and_then(|v| v.as_i64()),
                 summary,
@@ -332,20 +349,32 @@ pub fn fetch_news(client: &Client, ticker: &str) -> Option<Vec<NewsItem>> {
 mod tests {
     use super::*;
 
+    // Live network tests: #[ignore]-marked so `cargo test` stays offline and
+    // CI never depends on Yahoo's availability. Run them locally with
+    // `cargo test -- --include-ignored`.
     #[test]
+    #[ignore]
     fn fetch_aapl() {
         let client = Client::builder().user_agent(USER_AGENT).build().unwrap();
         let tickers = vec!["AAPL".to_string()];
         let result = fetch(&client, &tickers, || false);
-        assert!(result.failed.is_empty(), "AAPL fetch should not fail: {:?}", result.failed);
+        assert!(
+            result.failed.is_empty(),
+            "AAPL fetch should not fail: {:?}",
+            result.failed
+        );
         let quotes = &result.quotes;
         assert_eq!(quotes.len(), 1, "should fetch exactly one quote");
         let q = &quotes[0];
         assert!(q.price > 0.0, "price should be positive");
-        println!("AAPL: {:.2} {} (prev {:.2})", q.price, q.currency, q.previous_close);
+        println!(
+            "AAPL: {:.2} {} (prev {:.2})",
+            q.price, q.currency, q.previous_close
+        );
     }
 
     #[test]
+    #[ignore]
     fn search_cisco() {
         let client = Client::builder().user_agent(USER_AGENT).build().unwrap();
         let candidates = search_by_name(&client, "Cisco");
@@ -355,6 +384,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore]
     fn fetch_news_aapl() {
         let client = Client::builder().user_agent(USER_AGENT).build().unwrap();
         let news = fetch_news(&client, "AAPL");
@@ -362,16 +392,35 @@ mod tests {
         let items = news.unwrap();
         assert!(!items.is_empty(), "AAPL should have news");
         let with_summary = items.iter().filter(|i| i.summary.is_some()).count();
-        assert!(with_summary > 0, "at least one news item should have an RSS summary");
-        println!("Latest AAPL news: {} ({}/{with_summary} with summary)", items[0].title, items.len());
+        assert!(
+            with_summary > 0,
+            "at least one news item should have an RSS summary"
+        );
+        println!(
+            "Latest AAPL news: {} ({}/{with_summary} with summary)",
+            items[0].title,
+            items.len()
+        );
     }
 
     #[test]
+    #[ignore]
     fn fetch_chart_aapl_1mo() {
         let client = Client::builder().user_agent(USER_AGENT).build().unwrap();
-        let points = fetch_chart(&client, "AAPL", &ChartSpec::Range { interval: "1d", range: "1mo" });
+        let points = fetch_chart(
+            &client,
+            "AAPL",
+            &ChartSpec::Range {
+                interval: "1d",
+                range: "1mo",
+            },
+        );
         let points = points.expect("chart fetch should succeed");
-        assert!(points.len() >= 15, "one month of trading days expected, got {}", points.len());
+        assert!(
+            points.len() >= 15,
+            "one month of trading days expected, got {}",
+            points.len()
+        );
         for w in points.windows(2) {
             let (a, b) = (&w[0], &w[1]);
             assert!(b.timestamp >= a.timestamp, "timestamps must be sorted");
@@ -380,18 +429,40 @@ mod tests {
         // OHLC sanity: the wick extremes must bracket the bodies.
         for p in &points {
             assert!(p.high >= p.low, "high must be >= low on {:?}", p);
-            assert!(p.high >= p.close && p.high >= p.open, "high must bracket the close/open");
-            assert!(p.low <= p.close && p.low <= p.open, "low must bracket the close/open");
+            assert!(
+                p.high >= p.close && p.high >= p.open,
+                "high must bracket the close/open"
+            );
+            assert!(
+                p.low <= p.close && p.low <= p.open,
+                "low must bracket the close/open"
+            );
         }
-        println!("AAPL 1mo chart: {} points, last close {:.2}", points.len(), points[points.len() - 1].close);
+        println!(
+            "AAPL 1mo chart: {} points, last close {:.2}",
+            points.len(),
+            points[points.len() - 1].close
+        );
     }
 
     #[test]
+    #[ignore]
     fn fetch_chart_aapl_intraday() {
         let client = Client::builder().user_agent(USER_AGENT).build().unwrap();
-        let points = fetch_chart(&client, "AAPL", &ChartSpec::Range { interval: "5m", range: "1d" });
+        let points = fetch_chart(
+            &client,
+            "AAPL",
+            &ChartSpec::Range {
+                interval: "5m",
+                range: "1d",
+            },
+        );
         let points = points.expect("intraday chart fetch should succeed");
-        assert!(points.len() >= 2, "intraday series should have points, got {}", points.len());
+        assert!(
+            points.len() >= 2,
+            "intraday series should have points, got {}",
+            points.len()
+        );
         println!("AAPL 1d intraday chart: {} points", points.len());
     }
 
@@ -401,4 +472,3 @@ mod tests {
         assert_eq!(encode_query("ACME & CO+"), "ACME%20%26%20CO%2B");
     }
 }
-

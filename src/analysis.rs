@@ -50,9 +50,17 @@ pub fn swing_pivots(points: &[ChartPoint], lookback: usize) -> Vec<Pivot> {
         let is_high = window.all(|j| j == i || points[i].high > points[j].high + EPS);
         let is_low = window.all(|j| j == i || points[i].low < points[j].low - EPS);
         if is_high {
-            pivots.push(Pivot { index: i, price: points[i].high, kind: PivotKind::High });
+            pivots.push(Pivot {
+                index: i,
+                price: points[i].high,
+                kind: PivotKind::High,
+            });
         } else if is_low {
-            pivots.push(Pivot { index: i, price: points[i].low, kind: PivotKind::Low });
+            pivots.push(Pivot {
+                index: i,
+                price: points[i].low,
+                kind: PivotKind::Low,
+            });
         }
     }
     pivots
@@ -105,7 +113,11 @@ pub fn support_resistance_levels(points: &[ChartPoint], pivots: &[Pivot]) -> Vec
 /// Turns one price cluster into a level (mean price + touch count).
 fn level_from_cluster(cluster: &[f64], last_close: f64) -> Level {
     let price = cluster.iter().sum::<f64>() / cluster.len() as f64;
-    Level { price, touches: cluster.len(), support: price < last_close }
+    Level {
+        price,
+        touches: cluster.len(),
+        support: price < last_close,
+    }
 }
 
 /// A linear-regression trend channel: a mid line (least-squares fit of the
@@ -159,9 +171,22 @@ pub fn trend_channel(points: &[ChartPoint]) -> Option<TrendChannel> {
     let residuals: Vec<f64> = (0..n)
         .map(|i| points[i].close - (intercept + slope * i as f64))
         .collect();
-    let upper_offset = residuals.iter().cloned().fold(f64::NEG_INFINITY, f64::max).max(0.0);
-    let lower_offset = residuals.iter().cloned().fold(f64::INFINITY, f64::min).min(0.0);
-    Some(TrendChannel { slope, intercept, upper_offset, lower_offset })
+    let upper_offset = residuals
+        .iter()
+        .cloned()
+        .fold(f64::NEG_INFINITY, f64::max)
+        .max(0.0);
+    let lower_offset = residuals
+        .iter()
+        .cloned()
+        .fold(f64::INFINITY, f64::min)
+        .min(0.0);
+    Some(TrendChannel {
+        slope,
+        intercept,
+        upper_offset,
+        lower_offset,
+    })
 }
 
 /// A detected Japanese candlestick pattern.
@@ -212,7 +237,12 @@ pub fn detect_patterns(points: &[ChartPoint]) -> Vec<PatternEvent> {
         return events;
     }
     for i in 1..points.len() {
-        let (o, h, l, c) = (points[i].open, points[i].high, points[i].low, points[i].close);
+        let (o, h, l, c) = (
+            points[i].open,
+            points[i].high,
+            points[i].low,
+            points[i].close,
+        );
         let body = (c - o).abs();
         let upper = h - o.max(c);
         let lower = o.min(c) - l;
@@ -220,10 +250,16 @@ pub fn detect_patterns(points: &[ChartPoint]) -> Vec<PatternEvent> {
         let prev_body = (prev.close - prev.open).abs();
         // Wick/body comparisons use EPS: float wick lengths are never exact.
         if lower >= 2.0 * body && upper <= 0.35 * body + EPS && body + lower + upper > EPS {
-            events.push(PatternEvent { index: i, kind: PatternKind::Hammer });
+            events.push(PatternEvent {
+                index: i,
+                kind: PatternKind::Hammer,
+            });
         }
         if upper >= 2.0 * body && lower <= 0.35 * body + EPS && body + upper + lower > EPS {
-            events.push(PatternEvent { index: i, kind: PatternKind::ShootingStar });
+            events.push(PatternEvent {
+                index: i,
+                kind: PatternKind::ShootingStar,
+            });
         }
         // Bullish engulfing: previous bearish, current bullish, body covered.
         if prev.close < prev.open - EPS
@@ -232,7 +268,10 @@ pub fn detect_patterns(points: &[ChartPoint]) -> Vec<PatternEvent> {
             && c >= prev.open + EPS
             && body >= prev_body
         {
-            events.push(PatternEvent { index: i, kind: PatternKind::BullishEngulfing });
+            events.push(PatternEvent {
+                index: i,
+                kind: PatternKind::BullishEngulfing,
+            });
         }
         // Bearish engulfing: previous bullish, current bearish, body covered.
         if prev.close > prev.open + EPS
@@ -241,7 +280,10 @@ pub fn detect_patterns(points: &[ChartPoint]) -> Vec<PatternEvent> {
             && c <= prev.open - EPS
             && body >= prev_body
         {
-            events.push(PatternEvent { index: i, kind: PatternKind::BearishEngulfing });
+            events.push(PatternEvent {
+                index: i,
+                kind: PatternKind::BearishEngulfing,
+            });
         }
     }
     events
@@ -409,7 +451,11 @@ fn double_extremes(swings: &[Pivot], points: &[ChartPoint], kind: PivotKind) -> 
             .iter()
             .enumerate()
             .map(|(k, c)| {
-                let price = if kind == PivotKind::High { c.low } else { c.high };
+                let price = if kind == PivotKind::High {
+                    c.low
+                } else {
+                    c.high
+                };
                 (a.index + k, price)
             })
             .reduce(|a, b| if cmp_extreme(a.1, b.1, kind) { a } else { b })
@@ -424,7 +470,11 @@ fn double_extremes(swings: &[Pivot], points: &[ChartPoint], kind: PivotKind) -> 
         }
         out.push(FigureMatch {
             kind: pattern,
-            points: vec![(a.index, a.price), (mid_index, mid_price), (b.index, b.price)],
+            points: vec![
+                (a.index, a.price),
+                (mid_index, mid_price),
+                (b.index, b.price),
+            ],
             secondary: Vec::new(),
             start: a.index,
             end: b.index,
@@ -447,7 +497,11 @@ fn cmp_extreme(a: f64, b: f64, kind: PivotKind) -> bool {
 /// the shoulders stay within [`SHOULDER_TOLERANCE_PCT`]. The secondary line
 /// is the neckline through the two opposite extremes between them.
 fn head_and_shoulders(swings: &[Pivot], points: &[ChartPoint], inverse: bool) -> Vec<FigureMatch> {
-    let want = if inverse { PivotKind::Low } else { PivotKind::High };
+    let want = if inverse {
+        PivotKind::Low
+    } else {
+        PivotKind::High
+    };
     let pattern = if inverse {
         ChartPattern::InverseHeadAndShoulders
     } else {
@@ -485,7 +539,11 @@ fn head_and_shoulders(swings: &[Pivot], points: &[ChartPoint], inverse: bool) ->
         let v2 = opposite((head.index, right.index));
         out.push(FigureMatch {
             kind: pattern,
-            points: vec![(left.index, left.price), (head.index, head.price), (right.index, right.price)],
+            points: vec![
+                (left.index, left.price),
+                (head.index, head.price),
+                (right.index, right.price),
+            ],
             secondary: vec![v1, v2],
             start: left.index,
             end: right.index,
@@ -499,7 +557,10 @@ fn head_and_shoulders(swings: &[Pivot], points: &[ChartPoint], inverse: bool) ->
 /// Flat highs with rising lows make an ascending triangle; falling highs with
 /// flat lows a descending one; converging both a symmetrical one.
 fn triangles(swings: &[Pivot]) -> Vec<FigureMatch> {
-    let highs: Vec<&Pivot> = swings.iter().filter(|s| s.kind == PivotKind::High).collect();
+    let highs: Vec<&Pivot> = swings
+        .iter()
+        .filter(|s| s.kind == PivotKind::High)
+        .collect();
     let lows: Vec<&Pivot> = swings.iter().filter(|s| s.kind == PivotKind::Low).collect();
     if highs.len() < 3 || lows.len() < 3 {
         return Vec::new();
@@ -738,11 +799,7 @@ fn slope_of(points: &[(f64, f64)]) -> f64 {
         cov += dx * (y - mean_y);
         var += dx * dx;
     }
-    if var == 0.0 {
-        0.0
-    } else {
-        cov / var
-    }
+    if var == 0.0 { 0.0 } else { cov / var }
 }
 
 // --- Mathematical indicators (DECISIONS.md §20, port of the desktop's D-022) --
@@ -1056,11 +1113,18 @@ impl VolumeHistogram {
 pub fn volume_histogram(points: &[ChartPoint]) -> VolumeHistogram {
     let bars: Vec<VolumeBar> = points
         .iter()
-        .map(|p| VolumeBar { volume: p.volume.max(0.0), up: p.close >= p.open })
+        .map(|p| VolumeBar {
+            volume: p.volume.max(0.0),
+            up: p.close >= p.open,
+        })
         .collect();
     let total: f64 = bars.iter().map(|b| b.volume).sum();
     let max = bars.iter().map(|b| b.volume).fold(0.0_f64, f64::max);
-    let mean = if bars.is_empty() { 0.0 } else { total / bars.len() as f64 };
+    let mean = if bars.is_empty() {
+        0.0
+    } else {
+        total / bars.len() as f64
+    };
     VolumeHistogram { bars, max, mean }
 }
 
@@ -1147,7 +1211,14 @@ mod tests {
 
     /// Builds a candle with open/high/low/close and zero volume.
     fn candle(open: f64, high: f64, low: f64, close: f64) -> ChartPoint {
-        ChartPoint { timestamp: 0, open, high, low, close, volume: 0.0 }
+        ChartPoint {
+            timestamp: 0,
+            open,
+            high,
+            low,
+            close,
+            volume: 0.0,
+        }
     }
 
     /// A flat-ish series with enough candles for the pivots.
@@ -1164,14 +1235,20 @@ mod tests {
     fn swing_pivots_find_fractal_extremes() {
         // A spike high at index 6 and a dip low at index 14 (both inside
         // the lookback-valid range of a 20-candle series).
-        let mut pts: Vec<ChartPoint> = (0..20)
-            .map(|_| candle(100.0, 101.0, 99.0, 100.0))
-            .collect();
+        let mut pts: Vec<ChartPoint> = (0..20).map(|_| candle(100.0, 101.0, 99.0, 100.0)).collect();
         pts[6] = candle(100.0, 120.0, 99.0, 100.0); // spike high
         pts[14] = candle(100.0, 101.0, 80.0, 100.0); // dip low
         let pivots = swing_pivots(&pts, PIVOT_LOOKBACK);
-        assert!(pivots.iter().any(|p| p.index == 6 && p.kind == PivotKind::High && p.price == 120.0));
-        assert!(pivots.iter().any(|p| p.index == 14 && p.kind == PivotKind::Low && p.price == 80.0));
+        assert!(
+            pivots
+                .iter()
+                .any(|p| p.index == 6 && p.kind == PivotKind::High && p.price == 120.0)
+        );
+        assert!(
+            pivots
+                .iter()
+                .any(|p| p.index == 14 && p.kind == PivotKind::Low && p.price == 80.0)
+        );
     }
 
     #[test]
@@ -1187,14 +1264,39 @@ mod tests {
         // Four pivots around 100 (within 2 %) and one outlier at 150.
         let pts = series(30);
         let pivots = vec![
-            Pivot { index: 1, price: 99.5, kind: PivotKind::Low },
-            Pivot { index: 2, price: 100.5, kind: PivotKind::Low },
-            Pivot { index: 3, price: 101.0, kind: PivotKind::High },
-            Pivot { index: 4, price: 99.0, kind: PivotKind::High },
-            Pivot { index: 5, price: 150.0, kind: PivotKind::High }, // alone: dropped
+            Pivot {
+                index: 1,
+                price: 99.5,
+                kind: PivotKind::Low,
+            },
+            Pivot {
+                index: 2,
+                price: 100.5,
+                kind: PivotKind::Low,
+            },
+            Pivot {
+                index: 3,
+                price: 101.0,
+                kind: PivotKind::High,
+            },
+            Pivot {
+                index: 4,
+                price: 99.0,
+                kind: PivotKind::High,
+            },
+            Pivot {
+                index: 5,
+                price: 150.0,
+                kind: PivotKind::High,
+            }, // alone: dropped
         ];
         let levels = support_resistance_levels(&pts, &pivots);
-        assert_eq!(levels.len(), 1, "only the 4-touch cluster is a level: {:?}", levels);
+        assert_eq!(
+            levels.len(),
+            1,
+            "only the 4-touch cluster is a level: {:?}",
+            levels
+        );
         let level = &levels[0];
         assert!((level.price - 100.0).abs() < 0.5);
         assert_eq!(level.touches, 4);
@@ -1213,7 +1315,11 @@ mod tests {
             .collect();
         let ch = trend_channel(&pts).expect("channel on 10 points");
         assert!((ch.slope - 3.0).abs() < 1e-9, "slope {}", ch.slope);
-        assert!((ch.intercept - 2.0).abs() < 1e-9, "intercept {}", ch.intercept);
+        assert!(
+            (ch.intercept - 2.0).abs() < 1e-9,
+            "intercept {}",
+            ch.intercept
+        );
         // Residuals are ~0, so the rails hug the mid line (clamped at 0).
         assert!(ch.upper_offset.abs() < 1e-9);
         assert!(ch.lower_offset.abs() < 1e-9);
@@ -1226,7 +1332,11 @@ mod tests {
         let mut pts: Vec<ChartPoint> = (0..10).map(|_| candle(100.0, 101.0, 99.0, 100.0)).collect();
         pts[5] = candle(100.0, 130.0, 99.0, 130.0);
         let ch = trend_channel(&pts).unwrap();
-        assert!(ch.upper_offset > 20.0, "upper rail must cover the spike: {}", ch.upper_offset);
+        assert!(
+            ch.upper_offset > 20.0,
+            "upper rail must cover the spike: {}",
+            ch.upper_offset
+        );
         assert!(ch.lower_offset < 0.0);
     }
 
@@ -1238,8 +1348,22 @@ mod tests {
         // Shooting star: body ~1, upper wick 6, tiny lower wick.
         pts[4] = candle(100.0, 107.0, 99.95, 100.9);
         let events = detect_patterns(&pts);
-        assert!(events.contains(&PatternEvent { index: 3, kind: PatternKind::Hammer }), "{:?}", events);
-        assert!(events.contains(&PatternEvent { index: 4, kind: PatternKind::ShootingStar }), "{:?}", events);
+        assert!(
+            events.contains(&PatternEvent {
+                index: 3,
+                kind: PatternKind::Hammer
+            }),
+            "{:?}",
+            events
+        );
+        assert!(
+            events.contains(&PatternEvent {
+                index: 4,
+                kind: PatternKind::ShootingStar
+            }),
+            "{:?}",
+            events
+        );
     }
 
     #[test]
@@ -1249,19 +1373,35 @@ mod tests {
         pts[1] = candle(102.0, 102.5, 99.5, 100.0);
         pts[2] = candle(99.0, 103.5, 98.5, 103.0);
         let events = detect_patterns(&pts);
-        assert!(events.contains(&PatternEvent { index: 2, kind: PatternKind::BullishEngulfing }), "{:?}", events);
+        assert!(
+            events.contains(&PatternEvent {
+                index: 2,
+                kind: PatternKind::BullishEngulfing
+            }),
+            "{:?}",
+            events
+        );
 
         // Mirror: previous bullish (98 -> 100), current bearish (101 -> 97).
         let mut pts2: Vec<ChartPoint> = (0..6).map(|_| candle(100.0, 101.0, 99.0, 100.0)).collect();
         pts2[1] = candle(98.0, 100.5, 97.5, 100.0);
         pts2[2] = candle(101.0, 101.5, 96.5, 97.0);
         let events2 = detect_patterns(&pts2);
-        assert!(events2.contains(&PatternEvent { index: 2, kind: PatternKind::BearishEngulfing }), "{:?}", events2);
+        assert!(
+            events2.contains(&PatternEvent {
+                index: 2,
+                kind: PatternKind::BearishEngulfing
+            }),
+            "{:?}",
+            events2
+        );
     }
 
     #[test]
     fn flat_series_has_no_patterns_and_a_flat_channel() {
-        let pts: Vec<ChartPoint> = (0..20).map(|_| candle(100.0, 100.0, 100.0, 100.0)).collect();
+        let pts: Vec<ChartPoint> = (0..20)
+            .map(|_| candle(100.0, 100.0, 100.0, 100.0))
+            .collect();
         // Zero-range candles: no wick pattern, no engulfing.
         assert!(detect_patterns(&pts).is_empty());
         let ch = trend_channel(&pts).unwrap();
@@ -1287,7 +1427,11 @@ mod tests {
         // M shape: peaks 20 / 20.1, valley 16 (20 % below).
         let figures = chart_patterns_with_lookback(&path(&[15.0, 20.0, 16.0, 20.1, 15.0]), 1);
         let top = one(&figures, ChartPattern::DoubleTop);
-        assert_eq!(top.points, vec![(1, 20.0), (2, 16.0), (3, 20.1)], "the outline traces the M");
+        assert_eq!(
+            top.points,
+            vec![(1, 20.0), (2, 16.0), (3, 20.1)],
+            "the outline traces the M"
+        );
         assert!(ChartPattern::DoubleTop.is_bearish());
 
         // W shape: lows 10 / 10.05, rebound 14.
@@ -1310,7 +1454,11 @@ mod tests {
         let figures =
             chart_patterns_with_lookback(&path(&[15.0, 19.0, 17.0, 21.0, 17.5, 19.2, 16.0]), 1);
         let hs = one(&figures, ChartPattern::HeadAndShoulders);
-        assert_eq!(hs.points, vec![(1, 19.0), (3, 21.0), (5, 19.2)], "left shoulder, head, right shoulder");
+        assert_eq!(
+            hs.points,
+            vec![(1, 19.0), (3, 21.0), (5, 19.2)],
+            "left shoulder, head, right shoulder"
+        );
         assert_eq!(hs.secondary, vec![(2, 17.0), (4, 17.5)], "neckline");
         assert!(ChartPattern::HeadAndShoulders.is_bearish());
 
@@ -1423,7 +1571,11 @@ mod tests {
             sma(&values, 3),
             vec![None, None, Some(2.0), Some(3.0), Some(4.0)]
         );
-        assert_eq!(sma(&values, 0), vec![None; 5], "a zero period is never ready");
+        assert_eq!(
+            sma(&values, 0),
+            vec![None; 5],
+            "a zero period is never ready"
+        );
         assert_eq!(sma(&values, 5).last(), Some(&Some(3.0)));
     }
 
@@ -1539,7 +1691,14 @@ mod tests {
 
     /// A candle with a volume, close above `open` when `up`.
     fn volume_candle(open: f64, high: f64, low: f64, close: f64, volume: f64) -> ChartPoint {
-        ChartPoint { timestamp: 0, open, high, low, close, volume }
+        ChartPoint {
+            timestamp: 0,
+            open,
+            high,
+            low,
+            close,
+            volume,
+        }
     }
 
     #[test]
@@ -1585,8 +1744,7 @@ mod tests {
     #[test]
     fn dominant_swing_orders_the_extremes_in_time() {
         // Low at index 1, high at index 6: a rising swing.
-        let mut pts: Vec<ChartPoint> =
-            (0..8).map(|_| candle(100.0, 101.0, 99.0, 100.0)).collect();
+        let mut pts: Vec<ChartPoint> = (0..8).map(|_| candle(100.0, 101.0, 99.0, 100.0)).collect();
         pts[1] = candle(100.0, 101.0, 80.0, 100.0);
         pts[6] = candle(100.0, 130.0, 99.0, 100.0);
         let swing = dominant_swing(&pts).expect("a range to retrace");
@@ -1595,8 +1753,7 @@ mod tests {
         assert!(swing.up);
 
         // Mirrored: the high first, the low after — a falling swing.
-        let mut pts: Vec<ChartPoint> =
-            (0..8).map(|_| candle(100.0, 101.0, 99.0, 100.0)).collect();
+        let mut pts: Vec<ChartPoint> = (0..8).map(|_| candle(100.0, 101.0, 99.0, 100.0)).collect();
         pts[1] = candle(100.0, 130.0, 99.0, 100.0);
         pts[6] = candle(100.0, 101.0, 80.0, 100.0);
         let swing = dominant_swing(&pts).expect("a range to retrace");

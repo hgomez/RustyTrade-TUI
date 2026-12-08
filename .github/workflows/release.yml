@@ -1,0 +1,300 @@
+name: Release
+
+# Builds release binaries for all six supported targets and publishes them on
+# the GitHub Release matching the pushed `vX.Y.Z` tag. Each target builds on a
+# native runner when one is available (Linux x86_64/aarch64, Windows x86_64/
+# aarch64, macOS aarch64); macOS x86_64 is cross-compiled from a macOS arm64
+# host, which the Apple toolchain supports out of the box. There is no
+# Linux->Windows/macOS cross-compilation; everything else uses the same
+# pinned-action / least-privilege conventions as ci.yml.
+#
+# The Linux targets build inside a `debian:12` container: the resulting
+# binaries are linked against glibc 2.36 and OpenSSL 3.0, the oldest baseline
+# we support (Debian 12, Ubuntu 24.04+, RHEL 10, openSUSE Leap 15.6+/
+# Tumbleweed). reqwest uses native-tls, so the Linux binaries link against
+# libssl/libcrypto and the packages declare the corresponding runtime
+# dependency. The same job additionally packages them as `.tar.gz`, `.deb`
+# (dpkg-deb) and `.rpm` (rpmbuild) archives, all uploaded to the release.
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Native runners. Linux builds live in the `build-linux` job below
+          # (Debian 12 container for the glibc/OpenSSL baseline + native
+          # packaging). Windows links schannel and macOS the Security
+          # framework (native-tls), so no extra system libraries are needed.
+          - os: macos-latest # arm64 host
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows-11-arm # free arm64 runner for public repositories
+            target: aarch64-pc-windows-msvc
+          # Cross-compile from the macOS arm64 host.
+          - os: macos-latest
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        # Same pinned toolchain as ci.yml; rustup is preinstalled on
+        # GitHub-hosted runners. `target add` is a no-op when the host triple
+        # already matches (native builds).
+        run: |
+          rustup toolchain install 1.100 --profile minimal
+          rustup default 1.100
+          rustup target add ${{ matrix.target }}
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package (tar.gz)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          out="rustytrade-${tag}-${{ matrix.target }}"
+          cp "target/${{ matrix.target }}/release/rustytrade" "${out}"
+          tar -czf "${out}.tar.gz" "${out}"
+          mkdir dist
+          mv "${out}" "${out}.tar.gz" dist/
+
+      - name: Package (zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $out = "rustytrade-$tag-${{ matrix.target }}"
+          Copy-Item "target/${{ matrix.target }}/release/rustytrade.exe" "$out.exe"
+          Compress-Archive -Path "$out.exe" -DestinationPath "$out.zip"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Move-Item "$out.exe","$out.zip" dist/
+
+      - name: Checksums
+        shell: bash
+        run: |
+          cd dist
+          for f in *; do
+            case "$f" in *.sha256) ;; *) sha256sum "$f" > "$f.sha256" ;; esac
+          done
+          cat *.sha256
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (node24)
+        with:
+          name: rustytrade-${{ matrix.target }}
+          path: dist/
+          retention-days: 7
+
+  build-linux:
+    name: Build ${{ matrix.target }}
+    # Debian 12 container: the binaries link against glibc 2.36 and OpenSSL
+    # 3.0, the oldest baseline we support (Debian 12, Ubuntu 24.04+, RHEL 10,
+    # openSUSE Leap 15.6+/Tumbleweed). The same job packages the binaries as
+    # .tar.gz, .deb and .rpm. Pinned by digest of the debian:12 manifest list
+    # (amd64 + arm64) so a moved tag cannot poison the release; bump
+    # deliberately with `skopeo inspect --raw docker://debian:12 | sha256sum`.
+    runs-on: ${{ matrix.os }}
+    container: debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75 # debian:12, pinned 2026-12-02
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            deb_arch: amd64
+            rpm_arch: x86_64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
+            rpm_arch: aarch64
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        # libssl-dev + pkg-config: reqwest's native-tls backend builds
+        # openssl-sys against the system OpenSSL (3.0 on Debian 12).
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential curl ca-certificates pkg-config libssl-dev rpm
+
+      - name: Setup Rust toolchain
+        # `shell: bash`: inside a container the default step shell is sh,
+        # which cannot run this step's `${triple^^}` (bad substitution).
+        # Same pinned toolchain as ci.yml. rustup is not preinstalled inside
+        # the container; rustup-init is downloaded and verified against a
+        # pinned SHA-256 (never pipe a remote script to a shell). Bump the
+        # checksums deliberately — they are the current release of
+        # https://static.rust-lang.org/rustup/dist/<triple>/rustup-init.
+        shell: bash
+        env:
+          RUSTUP_INIT_SHA256_X86_64_UNKNOWN_LINUX_GNU: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+          RUSTUP_INIT_SHA256_AARCH64_UNKNOWN_LINUX_GNU: 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+        run: |
+          triple="${{ matrix.target }}"
+          checksum_var="RUSTUP_INIT_SHA256_${triple^^}"
+          checksum_var=${checksum_var//-/_}
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://static.rust-lang.org/rustup/dist/${triple}/rustup-init" \
+            -o /tmp/rustup-init
+          echo "${!checksum_var}  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain 1.100
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Add the Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package (tar.gz)
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          out="rustytrade-${tag}-${{ matrix.target }}"
+          cp "target/${{ matrix.target }}/release/rustytrade" "${out}"
+          tar -czf "${out}.tar.gz" "${out}"
+          mkdir dist
+          mv "${out}" "${out}.tar.gz" dist/
+
+      - name: Package (deb)
+        # dpkg-deb wraps the prebuilt binary; the Depends list covers glibc
+        # and the OpenSSL 3.0 shared libraries reqwest's native-tls backend
+        # links against, so `apt install` pulls a complete runtime.
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          out="rustytrade_${version}-1_${{ matrix.deb_arch }}.deb"
+          rm -rf pkg
+          mkdir -p pkg/DEBIAN
+          install -D -m 755 "target/${{ matrix.target }}/release/rustytrade" pkg/usr/bin/rustytrade
+          cat > pkg/DEBIAN/control <<EOF
+          Package: rustytrade
+          Version: ${version}-1
+          Section: utils
+          Priority: optional
+          Architecture: ${{ matrix.deb_arch }}
+          Maintainer: Henri Gomez <henri.gomez@gmail.com>
+          Homepage: https://github.com/hgomez/RustyTrade-TUI
+          Depends: libc6 (>= 2.36), libgcc-s1, libssl3
+          Description: Terminal stock quote viewer (Ratatui TUI, Yahoo Finance data)
+          EOF
+          dpkg-deb --build --root-owner-group pkg "$out"
+          mv "$out" dist/
+
+      - name: Package (rpm)
+        # rpmbuild wraps the prebuilt binary. Automatic dependency processing
+        # records the glibc and OpenSSL symbols actually referenced (<= 2.36 /
+        # 3.0 with the Debian 12 build), so the same RPM installs on Fedora,
+        # RHEL and openSUSE without a manual dependency list.
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          topdir="$PWD/rpmbuild"
+          mkdir -p "$topdir/BUILD" "$topdir/RPMS" "$topdir/SOURCES" "$topdir/SPECS" "$topdir/SRPMS"
+          cp "target/${{ matrix.target }}/release/rustytrade" "$topdir/SOURCES/"
+          cat > "$topdir/SPECS/rustytrade.spec" <<EOF
+          Name:           rustytrade
+          Version:        ${version}
+          Release:        1%{?dist}
+          Summary:        Terminal stock quote viewer (Ratatui TUI, Yahoo Finance data)
+          License:        GPL-3.0-only
+          URL:            https://github.com/hgomez/RustyTrade-TUI
+          Source0:        rustytrade
+          ExclusiveArch:  ${{ matrix.rpm_arch }}
+
+          %description
+          RustyTrade TUI is a terminal stock quote viewer built with Ratatui,
+          displaying live Yahoo Finance quotes, charts and news in the
+          terminal.
+
+          %prep
+
+          %build
+          # The binaries are prebuilt by the release workflow (see this repo's
+          # .github/workflows/release.yml); this spec only packages them.
+
+          %install
+          install -D -m 755 %{SOURCE0} %{buildroot}%{_bindir}/rustytrade
+
+          %files
+          %{_bindir}/rustytrade
+          EOF
+          rpmbuild -bb --define "_topdir $topdir" --target ${{ matrix.rpm_arch }} \
+            "$topdir/SPECS/rustytrade.spec"
+          cp "$topdir/RPMS/${{ matrix.rpm_arch }}/rustytrade-${version}-1.${{ matrix.rpm_arch }}.rpm" dist/
+
+      - name: Checksums
+        shell: bash
+        run: |
+          cd dist
+          for f in *; do
+            case "$f" in *.sha256) ;; *) sha256sum "$f" > "$f.sha256" ;; esac
+          done
+          cat *.sha256
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (node24)
+        with:
+          name: rustytrade-${{ matrix.target }}
+          path: dist/
+          retention-days: 7
+
+  release:
+    name: Publish release
+    runs-on: ubuntu-24.04
+    needs: [build, build-linux]
+    permissions:
+      contents: write # create the release and upload assets
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (node24)
+        with:
+          persist-credentials: false
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (node24)
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+              --title "RustyTrade TUI $tag" --generate-notes
+          gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber

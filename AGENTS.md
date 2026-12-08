@@ -34,10 +34,21 @@ rustytrade/
 
 ```bash
 cargo build              # debug build
-cargo test               # fetch test (AAPL) + config_yaml_roundtrip — network required for fetch_aapl
+cargo test               # offline unit tests; the live Yahoo network tests
+                         # (fetch_aapl, search_cisco, fetch_news_aapl,
+                         # fetch_chart_aapl_*) are #[ignore]-marked so CI never
+                         # depends on the network — run them locally with
+                         # `cargo test -- --include-ignored`
 cargo run                # default tickers: AAPL, MSFT, GOOGL, TSLA
 cargo run -- AAPL MSFT GOOGL TSLA NVDA AMD   # custom tickers
+cargo fmt --all          # CI enforces `cargo fmt --all -- --check`
+cargo clippy --all-targets -- -D warnings   # CI enforces clippy clean
 ```
+
+GitHub Actions live in `.github/workflows/` (ci.yml: build/test/fmt/clippy +
+cargo-audit; docker.yml: multi-arch GHCR image; release.yml: six-target
+release binaries + deb/rpm packaging; plumber.yml: workflow security scan,
+see `.plumber.yaml`).
 
 Never commit `target/`: `.gitignore` contains `/target`.
 
