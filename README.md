@@ -1,5 +1,8 @@
 # RustyTrade TUI
 
+[![Rust CI](https://github.com/hgomez/RustyTrade-TUI/actions/workflows/ci.yml/badge.svg)](https://github.com/hgomez/RustyTrade-TUI/actions/workflows/ci.yml)
+[![Plumber Score](https://score.getplumber.io/github.com/hgomez/RustyTrade-TUI.svg)](https://score.getplumber.io/github.com/hgomez/RustyTrade-TUI)
+
 ![RustyTrade](docs/RustyTrade.webp)
 
 A terminal application (TUI) written in Rust that displays **stock prices** from **Yahoo Finance**, using [Ratatui](https://ratatui.rs/).
