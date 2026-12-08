@@ -570,6 +570,68 @@ getplumber/plumber, official actions/*), per the `.plumber.yaml` allowlist.
 
 ---
 
+## 24. Security audit: noyalib bumped to 0.0.65 (RUSTSEC-2026-0333)
+
+`cargo audit` (CI job `security_audit`) flagged noyalib 0.0.5 with
+RUSTSEC-2026-0333 — *resource budgets not enforced on the typed
+deserialization path* — the only hard vulnerability blocking CI. The
+patched range starts at 0.0.53.
+
+**Decision**: bump to **0.0.65** (latest stable at the time) rather than
+the minimal 0.0.53, since the crate exposes the same API across the
+0.0.x line and a newer patch level is strictly safer.
+
+- The surface we use is tiny: `noyalib::compat::serde_yaml::{from_str,
+  to_string}` only (`src/main.rs`), and the `compat-serde-yaml` feature
+  still exists on 0.0.65 (verified against the crates.io index), so the
+  upgrade is API-compatible; the YAML roundtrip test
+  (`config_yaml_roundtrip`) passes unchanged.
+- Remaining audit findings are **warnings** only (non-blocking, `cargo
+  audit` exits 0): `lru` 0.12 (unsound, transitive via ratatui 0.29 —
+  resolved by the planned ratatui 0.30 bump), `paste` (unmaintained,
+  also via ratatui) and `chrono` (unmaintained, transitive via
+  `rss` → `atom_syndication`, no fix available upstream).
+
+---
+
+## 25. ratatui 0.30 + crossterm 0.29 upgrade (clears the lru/paste advisories)
+
+After the noyalib bump (§24), the remaining `cargo audit` warnings were
+`lru` 0.12 (two *unsound* advisories, RUSTSEC-2026-0002 / RUSTSEC-2026-0253)
+and `paste` (unmaintained, RUSTSEC-2024-0436) — both transitive via ratatui
+0.29.
+
+**Decision**: bump ratatui to **0.30.2** and align the direct `crossterm`
+dependency to **0.29** (ratatui 0.30 splits into `ratatui-core` /
+`ratatui-widgets` / `ratatui-crossterm` and consumes crossterm 0.29; keeping
+crossterm 0.28 direct would have left two crossterm versions in the lock
+file).
+
+- `lru` resolves to 0.18.5 (both advisories patched) and `paste` is gone
+  from the tree entirely — `cargo audit` now exits 0 with a single allowed
+  warning left (`chrono` unmaintained, transitive via `rss` →
+  `atom_syndication`, no upstream fix).
+- The 0.29 → 0.30 upgrade required **no source changes**: the public API
+  used by `src/main.rs` (Table, chart, paragraph, etc.) is unchanged; the
+  crate split is transparent through the `ratatui` re-exports. `cargo test`
+  (43 passed), `cargo fmt --check` and `cargo clippy -D warnings` all pass.
+- `reqwest` 0.13 exists but was deliberately left at 0.12: the blocking API
+  we rely on is stable there and 0.13 is a major bump to evaluate separately.
+
+---
+
+## 26. Formal audit ignore: `.cargo/audit.toml` (chrono)
+
+The last remaining advisory (`chrono` unmaintained, RUSTSEC-2026-0543,
+transitive via `rss` → `atom_syndication`, no upstream fix) is now
+explicitly ignored in `.cargo/audit.toml` so `cargo audit` exits clean
+without any warning noise. Note: cargo-audit 0.23 only picks up the config
+from `.cargo/audit.toml` — a root-level `audit.toml` is **not** loaded —
+hence the location. Any future ignore must be added here with a comment
+justifying why the advisory cannot be fixed upstream.
+
+---
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives

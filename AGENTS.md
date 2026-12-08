@@ -6,23 +6,30 @@ Guidance for agents (AI) working on this repository.
 
 `rustytrade` is a TUI application written in Rust that displays stock prices from **Yahoo Finance**, using **Ratatui** and **crossterm**.
 
-- Git repository: `rustytrade/` (root of the git repo, not `RustyTrade-TUI-2/`)
+- The project lives at the **root of the git repository** (no subdirectory)
 - Rust edition: **2024**
-- Dependencies: `ratatui` 0.29, `crossterm` 0.28, `reqwest` 0.12 (features `json` + `blocking`), `serde` 1, `serde_json` 1, `noyalib` 0.0.5 (feature `compat-serde-yaml`) for YAML persistence
+- Dependencies: `ratatui` 0.30, `crossterm` 0.29, `reqwest` 0.12 (features `json` + `blocking`), `serde` 1, `serde_json` 1, `rss` 2, `noyalib` 0.0.65 (feature `compat-serde-yaml`) for YAML persistence
 
 ## Structure
 
 ```
-rustytrade/
+.
 ├── Cargo.toml
+├── Cargo.lock
 ├── README.md
 ├── AGENTS.md
+├── LICENSE
+├── Dockerfile
+├── .cargo/
+│   └── audit.toml   # cargo-audit config (advisory ignores, DECISIONS.md §26)
+├── .github/workflows/   # ci.yml, docker.yml, release.yml, plumber.yml
 ├── src/
-│   ├── main.rs   # Terminal, event loop, fetch thread, rendering, tickers management
-│   └── yahoo.rs  # fetch(), Quote, DEFAULT_TICKERS, USER_AGENT, tests
-└── docs/
-    └── DECISIONS.md
-└── tickers.yaml   # persisted list of tickers (saved on exit via `q`)
+│   ├── main.rs      # Terminal, event loop, fetch thread, rendering, tickers management
+│   ├── yahoo.rs     # fetch(), Quote, DEFAULT_TICKERS, USER_AGENT, tests
+│   └── analysis.rs  # pure chart heuristics & indicators, unit-tested
+├── docs/
+│   └── DECISIONS.md
+└── tickers.yaml     # persisted list of tickers (saved on exit via `q`)
 
 `src/main.rs`: `AppState` (quotes + last_update + tickers + selected + adding + input + search/error fields) behind a `Mutex`, background refresh thread (`REFRESH_SECS = 15`), `AtomicBool` quit flag, rendering (Table with adaptive quote columns: Ticker/Price/Δ/Δ% always, then Close/Open/High/Low/Volume/52wH/52wL while the width allows + chart panel + footer; the old bottom details box was removed, see DECISIONS.md §17), shortcuts `q` (quit + save to `tickers.yaml`), `r` (synchronous refresh), `a` (add mode), `n` (news side panel), `g` (chart panel: braille line chart following the selection; `1`–`8` switch the period 1D/5D/1M/6M/YTD/1Y/5Y/MAX, `c` types a custom start/end range `YYYY-MM-DD`, `s`/`t`/`p`/`f`/`m`/`b`/`i`/`r`/`x`/`v`/`F` toggle the ephemeral chart analyses — support/resistance levels, trend channel, candlestick patterns, chart figures, moving averages, Bollinger bands, Ichimoku, RSI pane, MACD pane, volume histogram (`v`), Fibonacci retracements (`F`, shift+`f`) — computed by the pure `src/analysis.rs` module, see DECISIONS.md §18–21; `r` refreshes the quotes when the chart is closed), `Tab` (focus ring over the open panels: table → news → chart → table; `Up`/`Down` navigate the news, `Space` opens the bottom article detail, `Esc` closes one layer at a time: detail → news focus → news → chart focus → chart → add mode), `←`/`→` while the chart is focused (move the candle cursor: a crosshair on the plot + a three-row `Candle i/n — date — OHLC + Vol + Δ` strip below it, DECISIONS.md §22), `d` (delete selected), `Up`/`Down` (move selection), `Enter`/`Esc`/`Backspace` (input handling).
 
@@ -56,6 +63,12 @@ Never commit `target/`: `.gitignore` contains `/target`.
 
 - **Language: English.** README, comments, and docstrings are in English.
   Any new documentation and comments must be in English.
+- **Always check the latest versions of packages before using or bumping
+  them**: run `cargo search <crate>` (or consult the crates.io index) to
+  find the newest stable release, check `cargo audit` for advisories and
+  the crate's changelog/breaking changes, and keep the version pinned in
+  `Cargo.toml` up to date. Never add a dependency at a stale version when
+  a newer one is available.
 - Style: explicit comments for each section (terminal initialization, main
   loop, cleanup, etc.).
 - TUI: raw mode + alternate screen + `Clear` at startup and at cleanup; always

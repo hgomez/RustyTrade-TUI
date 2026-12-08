@@ -1,0 +1,4 @@
+[advisories]
+# RUSTSEC-2026-0543: chrono is unmaintained. Transitive dependency via
+# rss -> atom_syndication; no fixed upgrade exists upstream (see DECISIONS.md §24-25).
+ignore = ["RUSTSEC-2026-0543"]
