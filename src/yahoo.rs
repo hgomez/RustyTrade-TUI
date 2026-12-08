@@ -161,6 +161,96 @@ fn fetch_one(client: &Client, symbol: &str) -> Option<Quote> {
     })
 }
 
+/// One candle of a chart (Unix timestamp in seconds + OHLC + volume).
+/// `open`/`high`/`low` mirror the close when the API serves a null sample
+/// (thin series then degrade to dojis instead of skewing the scale); a
+/// missing volume reads `0.0`.
+#[derive(Debug, Clone, Copy)]
+pub struct ChartPoint {
+    pub timestamp: i64,
+    pub open: f64,
+    pub high: f64,
+    pub low: f64,
+    pub close: f64,
+    pub volume: f64,
+}
+
+/// Parameters of the requested chart window (sent to the chart endpoint).
+pub enum ChartSpec {
+    /// Relative window: `interval` + `range` (e.g. `("5m", "1d")`).
+    Range { interval: &'static str, range: &'static str },
+    /// Explicit window in Unix seconds (custom start/end dates).
+    Custom { period1: i64, period2: i64 },
+}
+
+/// Extracts a numeric series from the chart endpoint's `indicators.quote[0]`
+/// subtree, accepting both the documented nested (`[[values]]`) shape and the
+/// flat (`[values]`) shape the live API currently returns.
+fn series_at(value: &Value, path: &str) -> Option<Vec<Value>> {
+    let v = value.pointer(path)?;
+    match v.as_array() {
+        Some(array) if array.first().map(|v| v.is_array()).unwrap_or(false) => {
+            array.first()?.as_array().cloned()
+        }
+        Some(flat) => Some(flat.clone()),
+        None => None,
+    }
+}
+
+/// Fetches a price history series for one ticker from the `v8/finance/chart`
+/// endpoint. Returns `None` on network/parse failure; the series pairs each
+/// non-null timestamp with the candle at the same index (null closes skipped,
+/// null open/high/low mirrored onto the close — see DECISIONS.md section 18).
+pub fn fetch_chart(client: &Client, symbol: &str, spec: &ChartSpec) -> Option<Vec<ChartPoint>> {
+    let window = match spec {
+        ChartSpec::Range { interval, range } => format!("interval={}&range={}", interval, range),
+        ChartSpec::Custom { period1, period2 } => {
+            format!("period1={}&period2={}&interval=1d", period1, period2)
+        }
+    };
+    let url = format!(
+        "https://query1.finance.yahoo.com/v8/finance/chart/{}?{}",
+        symbol, window
+    );
+    let resp = client
+        .get(&url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .send()
+        .ok()
+        .and_then(|r| r.json::<Value>().ok());
+    let value = resp?;
+    let timestamps = value
+        .pointer("/chart/result/0/timestamp")?
+        .as_array()?
+        .clone();
+    let base = "/chart/result/0/indicators/quote/0";
+    let closes: Vec<Value> = series_at(&value, &format!("{}/close", base))?;
+    // The other series are optional: a missing one simply mirrors the close.
+    let opens = series_at(&value, &format!("{}/open", base)).unwrap_or_default();
+    let highs = series_at(&value, &format!("{}/high", base)).unwrap_or_default();
+    let lows = series_at(&value, &format!("{}/low", base)).unwrap_or_default();
+    let volumes = series_at(&value, &format!("{}/volume", base)).unwrap_or_default();
+    let mut points = Vec::new();
+    for (i, ts) in timestamps.iter().enumerate() {
+        let Some(ts) = ts.as_i64() else { continue };
+        // Null closes keep index alignment with the timestamps array.
+        let Some(close) = closes.get(i).and_then(|v| v.as_f64()) else { continue };
+        // A null/missing open/high/low mirrors the close (D-020 port).
+        let mirror = |series: &Vec<Value>| {
+            series.get(i).and_then(|v| v.as_f64()).unwrap_or(close)
+        };
+        points.push(ChartPoint {
+            timestamp: ts,
+            open: mirror(&opens),
+            high: mirror(&highs),
+            low: mirror(&lows),
+            close,
+            volume: volumes.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0),
+        });
+    }
+    Some(points)
+}
+
 /// Percent-encodes a query string (RFC 3986 unreserved + %XX escapes).
 fn encode_query(s: &str) -> String {
     let mut out = String::new();
@@ -277,8 +367,38 @@ mod tests {
     }
 
     #[test]
+    fn fetch_chart_aapl_1mo() {
+        let client = Client::builder().user_agent(USER_AGENT).build().unwrap();
+        let points = fetch_chart(&client, "AAPL", &ChartSpec::Range { interval: "1d", range: "1mo" });
+        let points = points.expect("chart fetch should succeed");
+        assert!(points.len() >= 15, "one month of trading days expected, got {}", points.len());
+        for w in points.windows(2) {
+            let (a, b) = (&w[0], &w[1]);
+            assert!(b.timestamp >= a.timestamp, "timestamps must be sorted");
+            assert!(b.close > 0.0, "close must be positive");
+        }
+        // OHLC sanity: the wick extremes must bracket the bodies.
+        for p in &points {
+            assert!(p.high >= p.low, "high must be >= low on {:?}", p);
+            assert!(p.high >= p.close && p.high >= p.open, "high must bracket the close/open");
+            assert!(p.low <= p.close && p.low <= p.open, "low must bracket the close/open");
+        }
+        println!("AAPL 1mo chart: {} points, last close {:.2}", points.len(), points[points.len() - 1].close);
+    }
+
+    #[test]
+    fn fetch_chart_aapl_intraday() {
+        let client = Client::builder().user_agent(USER_AGENT).build().unwrap();
+        let points = fetch_chart(&client, "AAPL", &ChartSpec::Range { interval: "5m", range: "1d" });
+        let points = points.expect("intraday chart fetch should succeed");
+        assert!(points.len() >= 2, "intraday series should have points, got {}", points.len());
+        println!("AAPL 1d intraday chart: {} points", points.len());
+    }
+
+    #[test]
     fn encode_query_percent_escapes() {
         assert_eq!(encode_query("hello world"), "hello%20world");
         assert_eq!(encode_query("ACME & CO+"), "ACME%20%26%20CO%2B");
     }
 }
+

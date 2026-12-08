@@ -208,6 +208,327 @@ must be appended here, with its context, its alternatives, and its rationale.
   a second. Alternative considered: `reqwest` cancellation via channels —
   rejected as unnecessary complexity for a sub-second gain.
 
+## 16. Chart panel (`g` key): braille line chart with period switching
+
+- **Context**: the user asked for a financial chart in a dedicated panel,
+  opened with `g`, defaulting to the day view, with a toggle between 1D, 5D,
+  1M, 6M, YTD, 1Y, 5Y, MAX and a custom start/end range.
+- **Decision (rendering)**: the chart is drawn with **braille characters**
+  (U+2800 block): each cell is a 2×4 grid of dots, giving 2×width × 4×height
+  resolution without any new dependency (the `ratatui` `Chart`/canvas widget
+  was rejected: heavier API, and the braille renderer is ~60 self-contained
+  lines). The series is downsampled by bucket-averaging to 2×width points,
+  scaled between min/max, and rasterized segment by segment (straight-line
+  fill). Green when the last close ≥ the first close, red otherwise; the block
+  title shows min/max, and a bottom axis line shows the first/last dates plus
+  the last price.
+- **Decision (data)**: `yahoo::fetch_chart()` reuses the `v8/finance/chart`
+  endpoint with a `ChartSpec` enum: `Range { interval, range }` for the fixed
+  periods (1D = `5m/1d`, 5D = `30m/5d`, 1M/6M/1Y/5Y = `1d`, MAX = `1mo/max`)
+  and `Custom { period1, period2 }` (Unix seconds, `interval=1d`) for YTD and
+  the custom range. YTD is computed locally from the current date (no dedicated
+  Yahoo range). **Gotcha**: the live API currently returns a *flat* close array
+  (`indicators.quote[0].close = [prices]`) instead of the documented nested
+  `[[prices]]` — `fetch_chart` accepts both shapes.
+- **Decision (dates)**: custom dates are typed as `YYYY-MM-DD` (start, then
+  end, each validated with `Enter`). Date ↔ day-count conversion uses Howard
+  Hinnant's civil-calendar algorithms (`days_from_civil` / `civil_from_days`),
+  avoiding a `chrono` dependency for two functions.
+- **Decision (axis ticks)**: the bottom axis shows more than the two endpoints:
+  up to 6 intermediate ticks (≈ one per 18 columns), each snapped to the
+  **nearest real data point** (true trading times, not linear interpolation).
+  The tick format adapts to the series span (`axis_tick_label()`): `HH:MM`
+  intraday, `MM-DD` up to ~4 months, `YYYY-MM` beyond. Labels are written into
+  a space buffer with overlap guards (cursor from the left label, 2-cell gap
+  before the right label) instead of concatenated spans.
+- **Decision (height)**: the panel takes **all the leftover rows**: the table
+  keeps exactly borders (2) + header (1) + `min(n, 8)` ticker rows, and the
+  chart gets everything above it (so up to 8 tickers stay visible). The chart
+  is only rendered when at least 4 rows remain for it; otherwise `g` opens the
+  panel state but the chart stays hidden on very short terminals.
+- **Decision (interaction)**: `g` toggles the panel (opening fetches the
+  selected ticker with the 1D default); `1`–`8` switch the period; `c` starts
+  the custom-range edition (all keys consumed until validated or `Esc`
+  cancels); the chart **follows the selection** (`Up`/`Down` repoint the panel
+  to the new ticker via `chart_follows_selection()` and refetch, **keeping the
+  current period/date settings**) and `r` refreshes it. Fetches are synchronous like `r`/`n`
+  (sections 1 and 12): a single-ticker chart fetch takes a fraction of a
+  second. Deleting the chart's ticker (`d`) closes the panel; `Esc` closes it
+  as one more layer (detail → news focus → news → chart → add mode).
+- **Alternatives**: an async fetch thread for the chart (rejected for now to
+  stay consistent with the blocking style, see §1); `ratatui::widgets::Chart`
+  with axes (rejected: less crisp in a plain terminal, more code).
+
+## 17. Quote details moved into the table (details box removed)
+
+- **Context**: the bottom "Details — X" box showed Open / Prev Close / High /
+  Low / Volume / 52w high-low for the selected ticker only. The user asked to
+  put **all** the quote information in the ticker window (the table) instead.
+- **Decision**: the details box is removed; the table now carries the details
+  as columns. The four base columns (Ticker 12, Price/Δ/Δ% 10 each + borders)
+  are always rendered; the optional columns (Close, Open, High, Low, Volume,
+  52wH, 52wL — 10 cells each) are appended **in that priority order** while the
+  table width allows (`fit_optional_columns()`), so the table degrades
+  gracefully on narrow terminals instead of clipping or wrapping. The column
+  fit uses `table_area.width`, hence the news side panel shrinking the table
+  also drops the lowest-priority columns.
+- **Trade-off accepted**: on narrow terminals only some details are visible;
+  a horizontal-scroll mode was rejected for now (would need a new key binding
+  and scroll state per panel).
+- **Layout side effect**: freeing the 6-row details box gives more room to the
+  table rows and to the chart panel (§16); the vertical stack is now
+  table/news → chart (`g`) → article detail (`Space`) → footer.
+
+## 18. Chart price-action analysis: pure `analysis` module + per-analysis toggles
+
+- **Context**: port of the desktop app's D-020 decision
+  (RustyTrade `docs/DECISIONS.md`): the chart panel should offer independently
+  toggleable price-action overlays computed from the fetched series. The
+  desktop app drives them from an *Analysis* pull-down menu; a plain TUI has no
+  menu widget worth the dependency, so the toggles become single keys.
+- **Decision (data)**: `yahoo::ChartPoint` grows `open`/`high`/`low`/`volume`,
+  read from the chart endpoint's `indicators.quote[0]` series (the same
+  flat-or-nested shape handling as the closes, factored into `series_at()`).
+  Rows missing a close are still dropped; a null/missing `open`/`high`/`low`
+  mirrors the close, so thin series degrade to dojis (no pattern) instead of
+  skewing the scale; a missing volume reads `0.0`.
+- **Decision (module)**: all heuristics live in a new pure module,
+  `src/analysis.rs` — fractal swing pivots (5-candle lookback on each side),
+  pivot-price clustering into support/resistance levels (cluster mean within
+  2 %, at least two touches), a linear-regression trend channel (least-squares
+  mid line, rails at the extreme residuals clamped to include the mid line),
+  and a candlestick pattern scan (hammer: lower wick ≥ 2× body and upper wick
+  ≤ 0.35× body; shooting star: mirrored; bullish/bearish engulfing: opposite
+  bodies, the new one covering the previous). Wick/body comparisons use a
+  `1e-9` epsilon: floating-point wick lengths are never exactly equal. The
+  thresholds are starting values, deliberately not configurable until there is
+  a reason. Unit tested in isolation; `main.rs` only maps results onto the
+  plot.
+- **Decision (interaction)**: three keys while the chart is open — `s`
+  (support/resistance levels), `t` (trend channel), `p` (candlestick
+  patterns). All off by default; the toggles are **ephemeral view state** on
+  the `ChartPanel` (kept when the period or the followed selection changes,
+  never written to `tickers.yaml` — same rationale as the desktop app: the
+  overlays are a pure view of the same series, nothing else is fetched).
+- **Decision (rendering)**: the chart's braille renderer is refactored into
+  composable helpers (`dot_grid` / `raster_segment` / a small `ChartCanvas` of
+  `(char, Style)` cells) so the overlays can carry their own colours on top of
+  the monochrome price line: levels are dim horizontal rules (light green
+  support / light red resistance, classified against the last close), the
+  channel is a magenta mid line plus dark-gray rails sampled once per
+  sub-column, patterns are bold `▲`/`▼` markers on the closes. The pattern
+  detections also feed a one-row strip above the axis listing the three most
+  recent, newest first, colour-coded. When the levels or the channel are
+  enabled, the price scale widens to the wick extremes (they can sit outside
+  the close range); the plain view keeps the close-only scale.
+- **Alternatives**: a popup analysis menu mirroring the desktop app's
+  (rejected: three keys are cheaper to use than a popup + navigation, and the
+  footer already documents them); per-cell ANSI colouring via `ratatui`
+  canvas (rejected: the braille `ChartCanvas` stays dependency-free and
+  self-contained, §16). The desktop app's later overlays (chart figures
+  D-021, indicators D-022, volume/Fibonacci D-023) were not ported yet at that
+  point — the `analysis` module and the toggle fields are the extension points
+  (ported in §19, §20 and §21).
+
+## 19. Chart figures (geometric patterns) on the chart
+
+- **Context**: port of the desktop app's D-021 — reversal and continuation
+  figures traced on the braille chart. Same split as §18: the heuristics live
+  in `src/analysis.rs`, pure and unit tested; `main.rs` only maps results onto
+  the plot.
+- **Decision (detection)**: `analysis::chart_patterns` runs every detector
+  independently and overlaps are allowed — a real chart legitimately matches
+  several figures at once (the flat top of a triangle is also a double top).
+  Two families:
+  - *Reversal figures, from the same fractal swings as §18*: **double top /
+    bottom** (two consecutive swing extremes within 2 % of each other with a
+    valley/rebound at least 3 % away between them); **head and shoulders** and
+    its inverse (three consecutive swings where the middle clears the
+    shoulders' mean by 1 %, the shoulders within 3 % of each other; the
+    neckline runs through the two opposite extremes between them).
+  - *Continuation figures, from the close path*: **triangles** (swing-high and
+    swing-low lines fitted first-to-last, at least three swings each; a line
+    moving less than 3 % is "flat"; converging both = symmetrical, flat highs
+    + rising lows = ascending, falling highs + flat lows = descending);
+    **flags / pennants** (a pole of 5–20 candles moving at least 5 %, anchored
+    on its local extreme, followed by a narrow consolidation of 3–15 candles
+    within half the pole's move; converging = pennant, drifting against the
+    pole by less than a quarter of its slope = flag); **cup and handle** (a
+    rounded slide and recovery of at least 5 % over 12–80 candles, rims within
+    2 %, the bottom in the middle half, falling then rising, followed by a
+    pullback of at least 1 % within 10 candles).
+  Each figure is a `FigureMatch`: the outline `points` (drawing order), an
+  optional secondary line (`secondary`: neckline, lower triangle boundary) and
+  a `start..end` span; results are ordered by `start`.
+- **Decision (interaction)**: one more key while the chart is open — `f`
+  (figures) — next to `s`/`t`/`p`; `ChartPanel::show_figures`, off by default,
+  ephemeral like the §18 toggles (never written to `tickers.yaml`).
+- **Decision (rendering)**: each outline is rasterized as a dotted polyline
+  (segment rasterization, the same machinery as the price line) in the
+  figure's direction colour — light green bullish, light red bearish, light
+  yellow direction-neutral (the symmetrical triangle) — and the secondary line
+  in dark gray. The price scale widens to the wick extremes while figures are
+  on, since their anchors can sit outside the close range. The "Patterns:"
+  strip now merges the latest candlestick patterns and figures, newest first,
+  colour-coded bullish/bearish/neutral.
+- **Alternatives**: detecting a single figure per series (rejected, same as §18
+  for candlestick patterns); drawing the figure over a re-traced price line
+  (rejected: the outline keeps its own colour and trace so it stays readable on
+  top of the price line).
+
+## 20. Mathematical indicators on the chart
+
+- **Context**: port of the desktop app's D-022 — a Price indicators group
+  (moving averages, Bollinger bands, Ichimoku cloud) and an Oscillators group
+  (RSI 14, MACD 12/26/9). Same split as §18/§19: the computations live in
+  `src/analysis.rs` as pure, unit-tested functions; `main.rs` only maps
+  results onto the view.
+- **Decision (computation)**: all indicators are pure functions over the
+  fetched closes — `sma`, `ema` (seeded with the SMA of the first `period`
+  samples, smoothed with `2 / (period + 1)`), Wilder's `rsi` (a flat series
+  reads 50, `loss == 0` reads 100, a one-way slide 0 — unit tested by hand),
+  `macd` (fast/slow EMA difference, signal EMA over the defined values only,
+  histogram), `bollinger` (20-period SMA ± 2 population standard deviations),
+  `ichimoku` (Tenkan 9 / Kijun 26 range midpoints, Senkou spans A/B, Chikou
+  displaced by 26) and `ma_crosses` (golden/death crosses of the SMA 50 ×
+  SMA 200). Simplification inherited from the desktop app: the Senkou spans
+  are drawn at the index they are computed for minus the 26-candle
+  displacement — the cloud's future projection beyond the last candle is not
+  rendered, since the plot maps exactly the fetched series. No memoization:
+  the series are short (≤ a few thousand closes) and a recomputation per
+  render costs less than tracking series identity.
+- **Decision (interaction)**: five more keys while the chart is open — `m`
+  (moving averages), `b` (Bollinger bands), `i` (Ichimoku), `r` (RSI pane;
+  `r` still refreshes when the chart is closed — the chart-guarded arm
+  shadows it first), `x` (MACD pane). Same ephemeral rules as §18: off by
+  default, kept across period/ticker changes, never persisted.
+- **Decision (rendering)**: the price overlays share the price canvas — SMAs
+  blue/cyan/light-blue (longer period = more opaque), EMAs gray/dark-gray
+  (fainter than the SMAs), golden/death crosses as bold marker dots; the
+  Bollinger envelope is filled faintly (dark-gray dots) with the three lines
+  stroked; the Ichimoku cloud is filled per column (light green when span A
+  leads, light red otherwise) with the spans, Tenkan, Kijun and Chikou
+  stroked. RSI and MACD are **not** price-scaled, so each gets its own small
+  canvas below the price plot (a muted title row + 3 rows, same width and x
+  alignment): RSI on a fixed 0–100 scale with dim 30/70 zone lines (the title
+  tints the latest value red ≥ 70 / green ≤ 30), MACD on a symmetric scale
+  around a zero line with a green/red histogram plus the MACD (cyan) and
+  signal (light yellow) lines. A muted readout row lists the latest value of
+  every enabled indicator (SMA 20 …, RSI …, MACD … / …) and joins the latest
+  cross as Golden/Death cross, truncated to the panel width.
+- **Alternatives**: the desktop app's checkbox Analysis menu (rejected, same
+  as §18 — single keys are cheaper); memoizing the indicator computation per
+  toggle + series identity (rejected: needless state for a sub-millisecond
+  computation on these series lengths).
+
+## 21. Volume histogram and Fibonacci retracements on the chart
+
+- **Context**: port of the desktop app's D-023 — the last two overlays of the
+  price-action family. Same split as §18–20: the computation lives in
+  `src/analysis.rs`, pure and unit tested; `main.rs` only maps the results
+  onto the view box.
+- **Decision (data)**: `yahoo::ChartPoint` already carries `volume: f64`, read
+  from the chart endpoint's `indicators.quote[0].volume` series (§18); a
+  missing or null sample reads `0.0`. Indices and currencies carry no volume,
+  so a volume-less series simply draws no bars and no readout —
+  `analysis::VolumeHistogram::is_empty()` is the single guard (its `max` is
+  `0.0`). `analysis::volume_histogram()` maps the points to one `VolumeBar`
+  per candle (the volume, clamped to non-negative, plus `up` — `close >= open`,
+  a doji reading as an up close) together with the series' `max` (the bars'
+  scale) and `mean` (the readout's denominator); `latest_ratio()` is the latest
+  volume over the mean.
+- **Decision (histogram placement)**: the volume is not price-scaled, so the
+  histogram is drawn in the bottom `VOLUME_BAND_PCT` (20 %) of the price plot's
+  view box instead of a separate pane. It shares the price plot's x alignment
+  exactly, and reserving an oscillator pane (RSI/MACD, §20) for it would cost
+  vertical space for a signal that only needs to be compared, not read
+  precisely. Drawing: one bar per candle, `VOLUME_BAR_WIDTH_PCT` (60 %) of the
+  x step and at least one sub-column wide, green on an up close / red on a down
+  close, scaled to the series' maximum with a one-sub-row minimum height so a
+  tiny volume still reads as a bar.
+- **Decision (Fibonacci)**: the dominant swing is the span between the
+  absolute lowest low and the highest high of the fetched series, ordered in
+  time (`analysis::dominant_swing()`; `up` when the high came after the low).
+  The `FIB_RATIOS` levels (38.2 % / 50 % / 61.8 %) are measured *back from the
+  swing's end extreme*: a rising swing retraces down from its high, a falling
+  swing up from its low. A flat series (no range) reports no swing at all.
+- **Decision (interaction)**: two more keys while the chart is open — `v`
+  (volume histogram) and `F` (Fibonacci retracements; `F` = shift+`f`, since
+  `f` is already the chart figures). Both join the Price action group of the
+  desktop app's Analysis menu, and both are plain ephemeral toggles like the
+  others: `ChartPanel::show_volume` / `show_fib`, off by default, kept across
+  period/ticker changes, never written to `tickers.yaml`.
+- **Decision (rendering)**: the bars go into the braille canvas *before* the
+  price line, so the line keeps its glyph on top of them (the canvas' layering
+  rule of §16: a later layer never loses a glyph to a blank dot). The braille
+  `Style` has no alpha channel, so the desktop app's 35 % bar alpha is
+  approximated with `Modifier::DIM` on the green/red hue — the bars stay a
+  background layer, visually below the line. The retracement grid is drawn like
+  the support/resistance rules: full-width `─` cells in the channel hue
+  (magenta), the 50 % level slightly stronger (undimmed). The grid rides the
+  **widened** price scale, since its anchors are wick extremes. The readout row
+  gains `Vol ×2.3` (latest volume over the series' mean — the credibility
+  signal for breakouts) and `Fib 38.2 % … / 50 % … / 61.8 % …`.
+- **Alternatives**: a dedicated volume pane below the price plot (rejected:
+  vertical space for a comparison-only signal, and the x alignment would need
+  re-deriving per pane); drawing the retracements as a polyline over the swing
+  (rejected: they are horizontal price levels, so horizontal rules read exactly
+  like the §18 support/resistance ones); a lowercase key for Fibonacci (none
+  free in the price-action group — `s`/`t`/`p`/`f` are taken, so the shift
+  variant keeps the mnemonic).
+
+## 22. Chart focus (Tab) and the candle cursor (←/→)
+
+- **Context**: the chart panel was read-only — the analysis toggles could be
+  switched but no single candle could be inspected. The news panel already had
+  a focus model (§12/§14: `Tab` moves the focus into it, arrow keys navigate
+  it, `Esc` steps out one layer at a time); the chart gets the same treatment,
+  plus a cursor over the series and a small OHLCV readout.
+- **Decision (focus)**: `Tab` stops being a news-only toggle and becomes a
+  **focus ring** over the open panels: table → news → chart → table. Closed
+  panels are skipped, so with only the news open the old behaviour is unchanged
+  (table ↔ news) and with only the chart open it is table ↔ chart. Leaving a
+  panel always returns to the table, so the ring never dead-ends (an earlier
+  chart → news step made the ring oscillate between the two panels). State:
+  `AppState::chart_focus`, next to `news_focus`; the focused panel marks itself
+  with a yellow border and its hints in the border title (the chart already did
+  that for the news panel).
+- **Decision (cursor)**: while the chart is focused, `←`/`→` move a candle
+  cursor along the fetched series (`AppState::chart_cursor`), clamped at both
+  ends. `↑`/`↓` are inert while the chart is focused: moving the table
+  selection would silently swap the chart's ticker and reset the cursor, which
+  is exactly what the focus is meant to prevent (`Tab` goes back to the table
+  for that). The cursor parks on the **latest** candle when the chart gains
+  focus — the most recent candle is the one worth reading first.
+- **Decision (cursor state)**: the index is stored, not derived, and clamped on
+  every use (`chart_cursor_index()`) instead of being repaired at each mutation:
+  a period switch, a custom range or a ticker change replaces the series under
+  the cursor, and a clamped read is correct by construction. It is reset when
+  the chart closes or becomes stale (`d` deleting its ticker).
+- **Decision (rendering)**: two additions. On the plot, a crosshair on the
+  cursor candle — a dim vertical `│` rule down the canvas plus a bold `●` on
+  its close, drawn last so it survives every overlay (§18–21). Under the plot,
+  a three-row bordered strip (`render_candle_detail`): `Candle i/n — TICKER —
+  <date> — O … H … L … C … Vol … Δ` with the close colour-coded against its own
+  open and `Δ` the move against the previous candle. The strip's rows are taken
+  out of the chart's height (the table keeps exactly the space it needs, §17) and
+  only when the terminal has room for them — a cramped terminal keeps the chart
+  instead of the readout. A series without volume (indices, currencies, §21)
+  hides the `Vol` field rather than printing a meaningless `0`.
+- **Decision (layering)**: `Esc` inserts the chart focus between the news panel
+  and the chart panel (detail → news focus → news → chart focus → chart → add
+  mode), so leaving a panel and closing it stay two distinct steps.
+- **Alternatives**: a separate key to focus the chart (rejected: `Tab` is the
+  established focus key and the ring keeps one mental model for both panels);
+  the OHLCV readout as a line inside the chart's canvas (rejected: the user
+  asked for a panel, and a bordered strip keeps the readout readable while the
+  cursor keeps moving — it is re-drawn at a fixed place, not woven into the
+  braille cells); the cursor as a `Option<usize>` recomputed from the mouse or
+  the selection (rejected: no mouse support in crossterm's event loop here, and
+  the selection already addresses the ticker, not the candle);
+  `Home`/`End` or a paged jump (deferred: single-candle steps are enough for a
+  first pass, and no key was free for the extra bindings).
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives
