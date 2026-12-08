@@ -525,12 +525,17 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
                     (None, None) => String::new(),
                 };
                 lines.push(Line::from(Span::raw(format!("    {}", meta))).style(Style::default().fg(Color::Gray)));
+                // Article summary (merged from the RSS feed), wrapped over several lines.
+                if let Some(summary) = &item.summary {
+                    lines.push(Line::from(Span::raw(summary.clone())).style(Style::default().fg(Color::White)));
+                }
             }
             if lines.is_empty() {
                 lines.push(Line::from(Span::raw("No news found")).style(Style::default().fg(Color::Gray)));
             }
 
-            frame.render_widget(Paragraph::new(Text::from(lines)).block(block), news_area);
+            // `.wrap()` wraps long titles/summaries inside the panel instead of clipping.
+            frame.render_widget(Paragraph::new(Text::from(lines)).wrap(ratatui::widgets::Wrap { trim: true }).block(block), news_area);
         }
     }
 

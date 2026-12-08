@@ -45,7 +45,12 @@ Yahoo endpoint: `https://query1.finance.yahoo.com/v8/finance/chart/<ticker>?inte
 
 The search endpoint (`v1/finance/search`) is used twice:
 - ticker search (`?q=<query>&quotesCount=10&newsCount=0`) returns `quotes` at the root: `[{ symbol, shortname, longname, ... }]` (fields are `shortname`/`longname`, not `shortName`/`longName`)
-- news (`?q=<ticker>&newsCount=10&quotesCount=0`) returns `news` at the root: `[{ title, publisher, link, providerPublishTime, ... }]`
+- news (`?q=<ticker>&newsCount=10&quotesCount=0`) returns `news` at the root: `[{ title, publisher, link, providerPublishTime, uuid, ... }]`
+
+Article summaries are merged from the Yahoo RSS feed
+(`https://feeds.finance.yahoo.com/rss/2.0/headline?s=<ticker>`), matching the
+search item's `uuid` with the RSS item's `guid` (same identifier). If the RSS
+feed fails, the panel shows titles without summaries.
 
 The chart endpoint JSON structure is `chart.result[0].meta` with the fields:
 - `regularMarketPrice` — current price
@@ -61,7 +66,7 @@ the table and listed in the footer (`⚠ No data for: ...`).
 ## Rendering
 
 - **Table**: columns Ticker / Price / Close / Δ / Δ% (selected row highlighted with a `>` marker)
-- **News panel** (opened with `n`): a side panel to the right of the table listing the latest news (title, publisher, age); only shown when the terminal is at least 100 columns wide
+- **News panel** (opened with `n`): a side panel to the right of the table listing the latest news (title, publisher, age, and article summary wrapped over several lines); only shown when the terminal is at least 100 columns wide
 - **Details box** (below the table): Open / Prev Close / Day High / Day Low / Volume / 52w High / 52w Low for the selected ticker
 - Colors: green (up), red (down), bold for Δ
 - **Footer**: keyboard hints + timestamp of the last update, or a warning listing tickers with no data

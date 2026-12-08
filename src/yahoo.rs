@@ -55,6 +55,41 @@ pub struct NewsItem {
     pub link: Option<String>,
     /// Unix timestamp (seconds) of publication (`providerPublishTime`).
     pub publish_time: Option<i64>,
+    /// Short summary of the article, merged from the Yahoo RSS feed (matched
+    /// on the search endpoint's `uuid` == the RSS item's `guid`).
+    pub summary: Option<String>,
+}
+
+/// Fetches the per-ticker RSS headline feed and returns a map
+/// `guid -> description`, used to attach article summaries to news items.
+fn fetch_rss_summaries(client: &Client, ticker: &str) -> std::collections::HashMap<String, String> {
+    let url = format!(
+        "https://feeds.finance.yahoo.com/rss/2.0/headline?s={}&region=US&lang=en-US",
+        encode_query(ticker)
+    );
+    let body = client
+        .get(&url)
+        .header(reqwest::header::USER_AGENT, USER_AGENT)
+        .send()
+        .ok()
+        .and_then(|r| r.text().ok());
+    let body = match body {
+        Some(b) => b,
+        None => return std::collections::HashMap::new(),
+    };
+    let channel = match rss::Channel::read_from(body.as_bytes()) {
+        Ok(c) => c,
+        Err(_) => return std::collections::HashMap::new(),
+    };
+    channel
+        .items
+        .iter()
+        .filter_map(|item| {
+            let guid = item.guid.as_ref()?.value.clone();
+            let desc = item.description.clone()?;
+            Some((guid, desc))
+        })
+        .collect()
 }
 
 /// Fetches quotes for a list of tickers from Yahoo Finance.
@@ -175,15 +210,20 @@ pub fn fetch_news(client: &Client, ticker: &str) -> Option<Vec<NewsItem>> {
     let value = resp?;
     // The structure is `news` at the JSON root (same endpoint as search_by_name).
     let news = value.pointer("/news")?.as_array()?.clone();
+    // Summaries come from the RSS feed (graceful: empty map if it fails).
+    let summaries = fetch_rss_summaries(client, ticker);
     let items: Vec<NewsItem> = news
         .iter()
         .filter_map(|n| {
             let title = n.get("title")?.as_str()?.to_string();
+            let uuid = n.get("uuid").and_then(|v| v.as_str()).map(String::from);
+            let summary = uuid.as_ref().and_then(|u| summaries.get(u)).cloned();
             Some(NewsItem {
                 title,
                 publisher: n.get("publisher").and_then(|v| v.as_str()).map(String::from),
                 link: n.get("link").and_then(|v| v.as_str()).map(String::from),
                 publish_time: n.get("providerPublishTime").and_then(|v| v.as_i64()),
+                summary,
             })
         })
         .collect();
@@ -223,7 +263,9 @@ mod tests {
         assert!(news.is_some(), "news fetch should succeed");
         let items = news.unwrap();
         assert!(!items.is_empty(), "AAPL should have news");
-        println!("Latest AAPL news: {}", items[0].title);
+        let with_summary = items.iter().filter(|i| i.summary.is_some()).count();
+        assert!(with_summary > 0, "at least one news item should have an RSS summary");
+        println!("Latest AAPL news: {} ({}/{with_summary} with summary)", items[0].title, items.len());
     }
 
     #[test]

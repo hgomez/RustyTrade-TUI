@@ -143,6 +143,25 @@ must be appended here, with its context, its alternatives, and its rationale.
 - **Tests**: `fetch_news_aapl` validates the endpoint and the `news` path against
   the real API (network required, like `fetch_aapl`).
 
+## 13. News article summaries (RSS enrichment)
+
+- **Context**: the news panel only showed titles. The search endpoint
+  (`/v1/finance/search`) does not return article summaries — only
+  `title`/`publisher`/`link`/`providerPublishTime`/`uuid`.
+- **Decision**: summaries are fetched from the Yahoo RSS feed
+  (`https://feeds.finance.yahoo.com/rss/2.0/headline?s=<ticker>&region=US&lang=en-US`)
+  and merged by matching the search item's `uuid` against the RSS item's `guid`
+  (they are the same identifier). New dependency: `rss` 2 (pure Rust, on top of
+  `quick-xml`) to parse the feed. `NewsItem` gains `summary: Option<String>`.
+- **Graceful degradation**: if the RSS request or parsing fails, the map is
+  empty and the panel simply shows titles without summaries — news are never
+  lost because of the feed.
+- **Rendering**: the news paragraph uses `.wrap(Wrap { trim: true })` so titles
+  and summaries wrap inside the panel instead of being clipped.
+- **Alternatives**: scraping the article HTML page for full text (fragile,
+  heavy); a news API with summaries (none anonymous). Decision: RSS, because it
+  is free, anonymous, and the guid/uuid match is exact.
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives
