@@ -106,6 +106,12 @@ cargo test           # unit tests + fetch tests (AAPL, needs network)
 cargo run            # launch the TUI
 ```
 
+## Built with
+
+This project was built with [Strata](https://github.com/Niko1221/Strata/) 0.2.28,
+using the [Qwen4-35B-A3B Strata Balanced](https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata/tree/main)
+model, on an Intel Core i5, 32 GB RAM and an NVIDIA RTX 3060 (12 GB).
+
 ## License
 
 GPL-3.0-only — see [LICENSE](LICENSE).
