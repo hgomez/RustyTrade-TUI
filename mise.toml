@@ -4,4 +4,4 @@
 # .github/workflows/plumber.yml and .plumber.yaml). Installed via mise's
 # GitHub backend, pinned to the exact version used by the pipeline.
 [tools]
-"github:getplumber/plumber" = "0.7.29"
+"github:getplumber/plumber" = "0.7.31"
