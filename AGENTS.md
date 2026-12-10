@@ -50,6 +50,10 @@ cargo run                # default tickers: AAPL, MSFT, GOOGL, TSLA
 cargo run -- AAPL MSFT GOOGL TSLA NVDA AMD   # custom tickers
 cargo fmt --all          # CI enforces `cargo fmt --all -- --check`
 cargo clippy --all-targets -- -D warnings   # CI enforces clippy clean
+cargo crush gc           # delete stale build artifacts cargo left in target/
+                         # (run locally after any dependency change; see
+                         # Project conventions)
+cargo crush analyze      # diagnose what makes the build slow or big
 ```
 
 GitHub Actions live in `.github/workflows/` (ci.yml: build/test/fmt/clippy +
@@ -61,6 +65,15 @@ Never commit `target/`: `.gitignore` contains `/target`.
 
 ## Project conventions
 
+- **Every change goes through a Pull Request.** Never commit directly to
+  `main`. Workflow:
+  1. `git checkout -b <type>/<short-description>` (e.g. `feat/news-panel`,
+     `fix/yahoo-pointer`, `docs/readme`) from an up-to-date `main`.
+  2. Make the change, then `cargo build` + `cargo test` (see *After every
+     change* below).
+  3. `git push -u origin <branch>`.
+  4. `gh pr create --fill` (or with an explicit title/body); the PR must have
+     green CI before being merged.
 - **Language: English.** README, comments, and docstrings are in English.
   Any new documentation and comments must be in English.
 - **Always check the latest versions of packages before using or bumping
@@ -69,6 +82,12 @@ Never commit `target/`: `.gitignore` contains `/target`.
   the crate's changelog/breaking changes, and keep the version pinned in
   `Cargo.toml` up to date. Never add a dependency at a stale version when
   a newer one is available.
+- **Run `cargo crush` after any dependency change** (`Cargo.toml` /
+  `Cargo.lock` edits, additions, removals, `cargo update`): `cargo crush gc`
+  deletes the build artifacts cargo made obsolete in `target/` (use
+  `cargo crush --dry-run gc` to preview, `cargo crush test` / `cargo crush build`
+  to combine a build with automatic cleanup). Install it with
+  `cargo install cargo-crush` if missing.
 - Style: explicit comments for each section (terminal initialization, main
   loop, cleanup, etc.).
 - TUI: raw mode + alternate screen + `Clear` at startup and at cleanup; always
