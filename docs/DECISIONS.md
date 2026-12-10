@@ -632,6 +632,19 @@ justifying why the advisory cannot be fixed upstream.
 
 ---
 
+## 27. Dev build profile: reduced debug info (`cargo crush analyze`)
+
+`cargo crush analyze` flagged that dev/test builds carried `full` debug
+info: most of the size of every binary and of each link, paid on every
+rebuild. `[profile.dev]` now sets `debug = "line-tables-only"` (backtraces
+keep file:line for our own code) and `[profile.dev.package."*"]` sets
+`debug = false` (dependencies are rarely stepped into, but their debug
+info was copied into every executable we link). Release profiles are
+untouched. Follow-up: run `cargo crush gc` after the change so the old
+full-debug artifacts cargo leaves behind are deleted.
+
+---
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives
