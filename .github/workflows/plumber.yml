@@ -30,9 +30,9 @@ jobs:
       # this repository (allowed in .plumber.yaml): SHA-pinned to the release
       # matching the version below, and the binary it installs is verified
       # against checksums.txt and its SLSA build-provenance attestation.
-      - uses: getplumber/plumber@8de55393bdaad1ba62625c0c46d751859196152c # v0.7.31
+      - uses: getplumber/plumber@45d0888f0d89a86373de6bbf4958aa7010b7e8ca # v0.7.32
         with:
-          version: v0.7.31
+          version: v0.7.32
           # Gate at 90 points: a PR whose Plumber Score drops below 90 fails
           # the job. Anything lower is blocked.
           min-points: "90"
