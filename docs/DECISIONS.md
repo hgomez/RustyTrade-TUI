@@ -645,6 +645,35 @@ full-debug artifacts cargo leaves behind are deleted.
 
 ---
 
+## 28. Named ticker lists: `.rtt` files (`S` save / `l` load keys)
+
+Beyond the working list auto-saved to `tickers.yaml` on quit, users can keep
+several named ticker lists and switch between them at runtime.
+
+- **Keys**: `S` opens a save mode (type a name, `Enter` confirms, `Esc`
+  cancels — the `.rtt` extension is appended automatically); `l` opens a
+  popup browser over the saved lists (`Up`/`Down` to move, `Enter` loads,
+  `Esc` cancels), reusing the search-popup pattern. `S` is uppercase because
+  lowercase `s` already toggles the support/resistance levels while the chart
+  is open.
+- **Storage**: `$XDG_CONFIG_HOME/rustytrade/lists/`, falling back to
+  `~/.config/rustytrade/lists/`; the directory is created on the first save.
+  Alternative: a `lists/` folder in the working directory — rejected to avoid
+  cluttering the CWD.
+- **Format**: the same YAML shape as `tickers.yaml` (`tickers: [...]`), so
+  lists stay readable and editable with any YAML tool, and the existing
+  `Config` struct is reused — no new dependency. On load, tickers are
+  trimmed, uppercased, empty entries dropped and duplicates removed
+  (case-insensitive).
+- **Load semantics**: loading replaces the current list (`selected = 0`),
+  closes the news/chart panels when their ticker is no longer in the list,
+  then refetches. The working list still saves to `tickers.yaml` on `q`.
+- **Feedback**: a transient green footer message (`message` field in
+  `AppState`, cleared on the next key) reports success; failures reuse the
+  existing red footer error.
+
+---
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives

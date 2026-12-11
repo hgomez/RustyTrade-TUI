@@ -2,6 +2,7 @@ mod analysis;
 mod yahoo;
 
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -215,6 +216,16 @@ pub struct AppState {
     pub selected: usize,
     pub adding: bool,
     pub input: String,
+    /// `true` while typing the name of a list to save (`S` key); the typed
+    /// name is stored in `input`.
+    pub saving: bool,
+    /// Saved `.rtt` list names while the file browser is open (`l` key):
+    /// `None` = browser closed.
+    pub file_browser: Option<Vec<String>>,
+    /// Index of the selected file in the browser popup.
+    pub file_browser_selected: usize,
+    /// Transient success message shown in the footer.
+    pub message: Option<String>,
     /// Candidates proposed when the entered ticker is not found.
     /// `None` = not in search mode.
     pub search: Option<Vec<(String, String)>>,
@@ -258,6 +269,10 @@ impl AppState {
             selected: 0,
             adding: false,
             input: String::new(),
+            saving: false,
+            file_browser: None,
+            file_browser_selected: 0,
+            message: None,
             search: None,
             search_selected: 0,
             search_query: String::new(),
@@ -301,6 +316,76 @@ fn save_config(tickers: &[String]) {
         }
         Err(e) => eprintln!("Error serializing {}: {}", CONFIG_FILE, e),
     }
+}
+
+/// Directory holding the named ticker lists (`.rtt` files):
+/// `$XDG_CONFIG_HOME/rustytrade/lists`, falling back to
+/// `~/.config/rustytrade/lists`. Created on demand when the first list is
+/// saved.
+fn lists_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("rustytrade").join("lists")
+}
+
+/// Names of the saved `.rtt` lists (extension included), sorted
+/// alphabetically. Empty when the directory does not exist yet.
+fn list_rtt_files(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.to_lowercase().ends_with(".rtt"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Normalizes a typed list name: trims it, rejects empty names and path
+/// separators, and appends the `.rtt` extension when missing. `None` when
+/// the name is invalid.
+fn sanitize_list_name(input: &str) -> Option<String> {
+    let name = input.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\\') {
+        return None;
+    }
+    if name.to_lowercase().ends_with(".rtt") {
+        Some(name.to_string())
+    } else {
+        Some(format!("{name}.rtt"))
+    }
+}
+
+/// Loads a named ticker list from a `.rtt` YAML file. Tickers are trimmed and
+/// uppercased, empty entries dropped, duplicates removed (case-insensitive).
+fn load_list_file(path: &Path) -> Result<Vec<String>, String> {
+    let content = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let config: Config = from_str(&content).map_err(|e| e.to_string())?;
+    let tickers: Vec<String> = config
+        .tickers
+        .into_iter()
+        .map(|t| t.trim().to_uppercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    Ok(dedupe_tickers(tickers))
+}
+
+/// Saves a ticker list to a `.rtt` YAML file, creating the parent directory
+/// if needed.
+fn save_list_file(path: &Path, tickers: &[String]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let config = Config {
+        tickers: tickers.to_vec(),
+    };
+    let yaml = to_string(&config).map_err(|e| e.to_string())?;
+    fs::write(path, yaml).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Deduplicates the tickers list (case-insensitive), preserving order.
@@ -1964,7 +2049,115 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCod
         return false;
     }
 
+    // File browser (load mode, `l` key) takes precedence while open.
+    if guard.file_browser.is_some() {
+        match code {
+            KeyCode::Up => {
+                if guard.file_browser_selected > 0 {
+                    guard.file_browser_selected -= 1;
+                }
+            }
+            KeyCode::Down => {
+                if let Some(files) = &guard.file_browser {
+                    let n = files.len();
+                    if guard.file_browser_selected + 1 < n {
+                        guard.file_browser_selected += 1;
+                    }
+                }
+            }
+            KeyCode::Enter => {
+                let name =
+                    guard.file_browser.as_ref().unwrap()[guard.file_browser_selected].clone();
+                guard.file_browser = None;
+                let path = lists_dir().join(&name);
+                match load_list_file(&path) {
+                    Ok(list) if list.is_empty() => {
+                        guard.error = Some(format!("{} is an empty list", name));
+                    }
+                    Ok(list) => {
+                        let count = list.len();
+                        guard.tickers = list;
+                        guard.selected = 0;
+                        // Close panels tied to a ticker no longer in the list.
+                        let stale_news = guard
+                            .news
+                            .as_ref()
+                            .map(|p| !guard.tickers.contains(&p.ticker))
+                            .unwrap_or(false);
+                        if stale_news {
+                            guard.news = None;
+                            guard.news_focus = false;
+                            guard.news_detail = None;
+                        }
+                        let stale_chart = guard
+                            .chart
+                            .as_ref()
+                            .map(|p| !guard.tickers.contains(&p.ticker))
+                            .unwrap_or(false);
+                        if stale_chart {
+                            guard.chart = None;
+                            guard.chart_focus = false;
+                            guard.chart_cursor = 0;
+                            guard.chart_custom_stage = None;
+                        }
+                        guard.message = Some(format!("Loaded {} ({} tickers)", name, count));
+                        drop(guard);
+                        fetch_and_update(state);
+                        refresh_chart(state);
+                    }
+                    Err(e) => {
+                        guard.error = Some(format!("Failed to load {}: {}", name, e));
+                    }
+                }
+            }
+            KeyCode::Esc => {
+                guard.file_browser = None;
+            }
+            _ => {}
+        }
+        return false;
+    }
+
+    // Save-list mode (`S` key): every key is consumed here until the name is
+    // confirmed (Enter) or cancelled (Esc).
+    if guard.saving {
+        match code {
+            KeyCode::Char(c) => guard.input.push(c),
+            KeyCode::Backspace => {
+                guard.input.pop();
+            }
+            KeyCode::Enter => {
+                guard.saving = false;
+                let name = guard.input.clone();
+                guard.input.clear();
+                match sanitize_list_name(&name) {
+                    None => guard.error = Some("Invalid list name".to_string()),
+                    Some(file) => {
+                        let tickers = guard.tickers.clone();
+                        let path = lists_dir().join(&file);
+                        match save_list_file(&path, &tickers) {
+                            Ok(()) => {
+                                guard.message =
+                                    Some(format!("Saved {} ({} tickers)", file, tickers.len()));
+                            }
+                            Err(e) => {
+                                guard.error = Some(format!("Failed to save {}: {}", file, e));
+                            }
+                        }
+                    }
+                }
+            }
+            KeyCode::Esc => {
+                guard.saving = false;
+                guard.input.clear();
+            }
+            _ => {}
+        }
+        return false;
+    }
+
     guard.error = None;
+    guard.message = None;
 
     // Custom chart range edition (`c` key): every key is consumed here until
     // the stage is cancelled (Esc) or both dates are validated (Enter x2).
@@ -2046,6 +2239,21 @@ fn handle_key(state: &Arc<Mutex<AppState>>, quit: &Arc<QuitSignal>, code: KeyCod
         }
         KeyCode::Char('a') if !guard.adding => {
             guard.adding = true;
+            guard.input.clear();
+        }
+        KeyCode::Char('l') if !guard.adding && !guard.saving => {
+            // Open the file browser over the saved `.rtt` lists.
+            let files = list_rtt_files(&lists_dir());
+            if files.is_empty() {
+                guard.error = Some(format!("No saved lists in {}", lists_dir().display()));
+            } else {
+                guard.file_browser = Some(files);
+                guard.file_browser_selected = 0;
+            }
+        }
+        KeyCode::Char('S') if !guard.adding && !guard.saving => {
+            // Type the name of the list to save (`.rtt` appended on Enter).
+            guard.saving = true;
             guard.input.clear();
         }
         KeyCode::Char('g') if !guard.adding => {
@@ -2823,6 +3031,20 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
             Text::from(format!("  ⚠ {}", err)).style(Style::default().fg(Color::Red)),
             footer_area,
         );
+    } else if let Some(msg) = &guard.message {
+        frame.render_widget(
+            Text::from(format!("  ✓ {}", msg)).style(Style::default().fg(Color::Green)),
+            footer_area,
+        );
+    } else if guard.saving {
+        frame.render_widget(
+            Paragraph::new(format!(
+                "List name to save: {} (Enter: confirm, Esc: cancel)",
+                guard.input
+            ))
+            .style(Style::default().fg(Color::LightYellow)),
+            footer_area,
+        );
     } else if guard.adding {
         frame.render_widget(
             Paragraph::new(format!(
@@ -2840,7 +3062,7 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
         );
     } else {
         let mut text = String::new();
-        text.push_str("q: quit | r: refresh | a: add | n: news | g: chart | d: delete | \u{2191}/\u{2193}: move | ");
+        text.push_str("q: quit | r: refresh | a: add | S: save | l: load | n: news | g: chart | d: delete | \u{2191}/\u{2193}: move | ");
         if guard.chart.is_some() {
             // Chart-specific hints: period switching and custom range.
             if guard.chart_custom_stage.is_some() {
@@ -2920,6 +3142,38 @@ fn render(frame: &mut Frame, state: &Mutex<AppState>) {
         let paragraph = Paragraph::new(Text::from(lines)).block(block);
         frame.render_widget(paragraph, area);
     }
+
+    // File browser popup: saved ticker lists (`l` key).
+    if let Some(files) = &guard.file_browser {
+        let height = (files.len() as u16 + 2).min(size.height);
+        let width = 60.min(size.width);
+        let area = centered_rect(width, height, size);
+
+        frame.render_widget(TuiClear, area);
+
+        let block = Block::default()
+            .title("Load ticker list (.rtt)")
+            .borders(Borders::ALL)
+            .style(Style::default().bg(Color::Black));
+
+        let lines: Vec<Line> = files
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let style = if i == guard.file_browser_selected {
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(Color::LightBlue)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                Line::from(Span::raw(format!(" {}", name)).style(style))
+            })
+            .collect();
+
+        frame.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
+    }
 }
 
 #[cfg(test)]
@@ -2935,6 +3189,74 @@ mod tests {
         let yaml = to_string(&config).unwrap();
         let parsed: Config = from_str(&yaml).unwrap();
         assert_eq!(parsed.tickers, config.tickers);
+    }
+
+    #[test]
+    fn sanitize_list_name_appends_extension_and_rejects_separators() {
+        assert_eq!(
+            sanitize_list_name("portfolio"),
+            Some("portfolio.rtt".to_string())
+        );
+        assert_eq!(
+            sanitize_list_name(" portfolio "),
+            Some("portfolio.rtt".to_string())
+        );
+        assert_eq!(sanitize_list_name("my.RTT"), Some("my.RTT".to_string()));
+        assert_eq!(sanitize_list_name(""), None);
+        assert_eq!(sanitize_list_name("   "), None);
+        assert_eq!(sanitize_list_name("a/b"), None);
+        assert_eq!(sanitize_list_name("a\\b"), None);
+    }
+
+    #[test]
+    fn rtt_list_roundtrip() {
+        let dir =
+            std::env::temp_dir().join(format!("rustytrade-test-roundtrip-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.rtt");
+        let tickers = vec!["AAPL".to_string(), "MSFT".to_string()];
+        save_list_file(&path, &tickers).unwrap();
+        let loaded = load_list_file(&path).unwrap();
+        assert_eq!(loaded, tickers);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_list_file_normalizes_case_and_duplicates() {
+        let dir =
+            std::env::temp_dir().join(format!("rustytrade-test-normalize-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("norm.rtt");
+        fs::write(
+            &path,
+            "tickers:\n  - aapl\n  - MSFT\n  - aapl\n  - \"\"\n  - \" GOOG \"\n",
+        )
+        .unwrap();
+        let loaded = load_list_file(&path).unwrap();
+        assert_eq!(
+            loaded,
+            vec!["AAPL".to_string(), "MSFT".to_string(), "GOOG".to_string()]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_list_file_missing_errors() {
+        let path = std::env::temp_dir().join("rustytrade-test-missing.rtt");
+        assert!(load_list_file(&path).is_err());
+    }
+
+    #[test]
+    fn list_rtt_files_filters_and_sorts() {
+        let dir =
+            std::env::temp_dir().join(format!("rustytrade-test-listfiles-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("b.rtt"), "tickers: []\n").unwrap();
+        fs::write(dir.join("a.rtt"), "tickers: []\n").unwrap();
+        fs::write(dir.join("notes.txt"), "ignored").unwrap();
+        let files = list_rtt_files(&dir);
+        assert_eq!(files, vec!["a.rtt".to_string(), "b.rtt".to_string()]);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
