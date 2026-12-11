@@ -54,12 +54,31 @@ Tickers are passed as CLI arguments and appended to the saved list (`tickers.yam
 | `Tab` | Cycle the keyboard focus between the open panels: ticker table → news panel → chart panel → table (closed panels are skipped; the focused panel gets a yellow border) |
 | `←`/`→` | While the chart is focused: move the candle cursor along the series — a crosshair marks it on the plot and the strip below shows its date, open, high, low, close and volume |
 | `Space` | Open the article detail (title, summary, link) in a bottom panel, for the selected news |
-| `Esc` | Close one layer at a time: article detail → news focus → news panel → chart focus → chart panel → cancel add mode |
+| `Esc` | Close one layer at a time: article detail → news focus → news panel → chart focus → chart panel → cancel add/save mode |
 | `a` | Add mode: type a ticker, then `Enter` to confirm / `Esc` to cancel |
+| `S` | Save mode: type the name of a list, `Enter` saves it as `<name>.rtt` / `Esc` cancels (`.rtt` appended automatically) |
+| `l` | Load mode: popup over the saved `.rtt` lists — `Up`/`Down` to move, `Enter` loads the selected list (replaces the current one), `Esc` cancels |
 | (search mode) | If the entered ticker is not found, a candidate popup opens: `Up`/`Down` to move, `Enter` to select, `Esc` to cancel |
 | `d` | Delete the selected ticker (+ refetch) |
 | `Up`/`Down` | Move selection through tickers |
-| `Backspace` | Edit input while in add mode |
+| `Backspace` | Edit input while in add or save mode |
+
+## Named ticker lists (`.rtt` files)
+
+Beyond the working list auto-saved to `tickers.yaml`, several named lists can
+be kept and switched between at runtime:
+
+- `S` saves the current list under a typed name (`Enter` confirms, `Esc`
+  cancels); the `.rtt` extension is appended automatically.
+- `l` opens a popup listing every saved `.rtt` file; `Enter` loads the
+  selected list — it replaces the current one (tickers are uppercased and
+  deduplicated), the news/chart panels close if their ticker is gone, and a
+  refresh runs. `Esc` cancels.
+
+Lists are stored as YAML (same format as `tickers.yaml`) in
+`$XDG_CONFIG_HOME/rustytrade/lists/`, falling back to
+`~/.config/rustytrade/lists/`; the directory is created on the first save.
+See `docs/DECISIONS.md` §28.
 
 ## Refreshing
 
