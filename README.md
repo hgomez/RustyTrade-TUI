@@ -159,8 +159,8 @@ docker run -it --rm -v rustytrade-data:/data ghcr.io/hgomez/rustytrade-tui:lates
 
 This project was built with [Pi](https://pi.dev) (a minimal, extensible coding
 agent harness), powered by [Strata](https://github.com/Niko1221/Strata/)
-0.2.29 running the [Qwen4-35B-A3B GSQ-RCO-IQ3_XXS](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF)
-model, on an Intel Core i5, 32 GB RAM and an NVIDIA RTX 3060 (12 GB).
+0.2.29 running the [Qwen4-35B-A3B GSQ-RCO](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF)
+IQ3_XXS variant, on an Intel Core i5, 32 GB RAM and an NVIDIA RTX 3060 (12 GB).
 
 ## License
 
