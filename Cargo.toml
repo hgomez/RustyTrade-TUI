@@ -1,6 +1,6 @@
 [package]
 name = "rustytrade"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Rust TUI application (Ratatui) displaying stock prices via Yahoo Finance"
 license = "GPL-3.0-only"
