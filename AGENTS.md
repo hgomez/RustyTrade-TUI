@@ -8,7 +8,7 @@ Guidance for agents (AI) working on this repository.
 
 - The project lives at the **root of the git repository** (no subdirectory)
 - Rust edition: **2024**
-- Dependencies: `ratatui` 0.30, `crossterm` 0.29, `reqwest` 0.12 (features `json` + `blocking`), `serde` 1, `serde_json` 1, `rss` 2, `noyalib` 0.0.65 (feature `compat-serde-yaml`) for YAML persistence
+- Dependencies: `ratatui` 0.30, `crossterm` 0.29, `reqwest` 0.13 (features `json` + `blocking`), `serde` 1, `serde_json` 1, `rss` 2, `noyalib` 0.0.65 (feature `compat-serde-yaml`) for YAML persistence
 
 ## Structure
 
