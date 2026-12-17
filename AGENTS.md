@@ -59,7 +59,8 @@ cargo crush analyze      # diagnose what makes the build slow or big
 GitHub Actions live in `.github/workflows/` (ci.yml: build/test/fmt/clippy +
 cargo-audit; docker.yml: multi-arch GHCR image; release.yml: six-target
 release binaries + deb/rpm packaging; plumber.yml: workflow security scan,
-see `.plumber.yaml`).
+see `.plumber.yaml`); `.github/dependabot.yml` keeps cargo dependencies and
+github-actions up to date (DECISIONS.md §29).
 
 Never commit `target/`: `.gitignore` contains `/target`.
 

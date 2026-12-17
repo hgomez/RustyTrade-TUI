@@ -674,6 +674,46 @@ several named ticker lists and switch between them at runtime.
 
 ---
 
+## 29. Dependabot: automated dependency bumps (cargo + github-actions)
+
+**Context.** `.github/dependabot.yml` was added (PR #17, commit `4bbac75`) to
+keep third-party dependencies current between manual releases:
+
+- **cargo** ecosystem at the repo root: weekly schedule, capped at 5 open PRs,
+  with minor and patch bumps grouped into a single PR (`cargo-minor-patch`)
+  to keep reviews small.
+- **github-actions** ecosystem: weekly schedule for the actions used by the
+  four workflows (`ci.yml`, `docker.yml`, `release.yml`, `plumber.yml`), also
+  capped at 5 open PRs.
+
+**Rationale.** The project already has two complementary safety nets: the
+`cargo audit` job in `ci.yml` (advisories flagged after the fact, with the
+`.cargo/audit.toml` ignore list documented in §26) and the manual convention
+of checking crate versions before any bump (AGENTS.md, *Project
+conventions*). Dependabot closes the loop by proposing updates automatically,
+without relying on human discipline to remember to run `cargo search`.
+
+**Choices and alternatives.**
+- *Weekly, not daily*: a small TUI project gains little from daily bumps, and
+  daily checks generate PR noise; weekly matches the release cadence.
+- *Minor/patch grouped, majors separate*: major bumps often need changelog
+  review and migration work, so they stay as individual PRs rather than being
+  swallowed by the grouped update.
+- *`open-pull-requests-limit: 5`*: prevents an update-PR backlog from piling
+  up while CI is red elsewhere.
+- *GitHub Actions coverage*: the workflows pin third-party actions by SHA
+  (see §23); Dependabot's `github-actions` ecosystem keeps those pins current
+  alongside the `.plumber.yaml` allowlist.
+- *Alternative rejected*: manual `cargo update` + `cargo audit` only — it
+  covers neither GitHub Actions nor the proactive "newest stable version"
+  convention.
+
+**Follow-up.** Dependabot bumps edit `Cargo.toml`/`Cargo.lock`, so after
+merging a Dependabot PR run `cargo crush gc` locally (AGENTS.md convention:
+any dependency change triggers a cleanup of stale build artifacts).
+
+---
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives
