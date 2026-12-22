@@ -19,8 +19,8 @@ FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0
 # `build-linux` job of .github/workflows/release.yml — bump both together;
 # they are the current release of
 # https://static.rust-lang.org/rustup/dist/<triple>/rustup-init.
-ARG RUSTUP_INIT_SHA256_X86_64_UNKNOWN_LINUX_GNU=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
-ARG RUSTUP_INIT_SHA256_AARCH64_UNKNOWN_LINUX_GNU=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+ARG RUSTUP_INIT_SHA256_X86_64_UNKNOWN_LINUX_GNU=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+ARG RUSTUP_INIT_SHA256_AARCH64_UNKNOWN_LINUX_GNU=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
 
 # BuildKit sets TARGETARCH (amd64 | arm64) on the pulling platform.
 ARG TARGETARCH
