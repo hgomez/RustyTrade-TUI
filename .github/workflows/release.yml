@@ -154,8 +154,8 @@ jobs:
         # https://static.rust-lang.org/rustup/dist/<triple>/rustup-init.
         shell: bash
         env:
-          RUSTUP_INIT_SHA256_X86_64_UNKNOWN_LINUX_GNU: b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
-          RUSTUP_INIT_SHA256_AARCH64_UNKNOWN_LINUX_GNU: 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+          RUSTUP_INIT_SHA256_X86_64_UNKNOWN_LINUX_GNU: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+          RUSTUP_INIT_SHA256_AARCH64_UNKNOWN_LINUX_GNU: 62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
         run: |
           triple="${{ matrix.target }}"
           checksum_var="RUSTUP_INIT_SHA256_${triple^^}"
