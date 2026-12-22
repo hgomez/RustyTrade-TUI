@@ -714,6 +714,38 @@ any dependency change triggers a cleanup of stale build artifacts).
 
 ---
 
+## 30. docker.yml: GHCR login through a `pass` credential helper
+
+**Context.** `docker.yml` logged in to GHCR with
+`echo "$GH_TOKEN" | docker login ghcr.io ...`, which stores the token in a
+plaintext `~/.docker/config.json` — exactly what the Docker CLI warns about
+("WARNING! Your password will be stored unencrypted"). While the token is
+job-scoped and ephemeral, the plaintext-at-rest state is avoidable.
+
+**Change.** The login steps (build and publish jobs) now mirror the desktop
+RustyTrade repo (`hgomez/RustyTrade`, `.github/workflows/docker.yml`):
+
+1. install `gnupg2`, `pass` and `golang-docker-credential-helpers`;
+2. generate a passphrase-less GPG key inside the runner's home (never leaves
+   the ephemeral job VM);
+3. `pass init` with that key and register `pass` as the Docker credential
+   helper **for `ghcr.io` only** (`credHelpers`, not the global
+   `credsStore`);
+4. `docker login` as before (token over stdin, never in the process list);
+5. an `if: always()` **Log out of GHCR** step erases the credential after
+   the job (`|| true` because `docker logout` fails when nothing is stored).
+
+**Rationale.** The token is encrypted at rest with a key that exists only in
+the job VM, the plaintext-config warning disappears, and the pattern is the
+one already reviewed and running in the desktop repo — no divergence between
+the two projects. The `ghcr.io`-only scoping keeps `docker.io` lookups from
+going through the helper.
+
+**Alternatives rejected.** `docker/login-action` (third-party action, outside
+the Plumber allowlist of official actions); a longer-lived PAT in a repo
+secret (broader blast radius than the workflow token); leaving it as-is (the
+warning is real and the fix is cheap).
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives

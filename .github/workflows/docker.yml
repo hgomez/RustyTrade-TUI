@@ -14,6 +14,10 @@ name: Docker
 # create`. Only official GitHub actions are used, per the Plumber allowlist;
 # the Dockerfile pins debian:13-slim by digest and rustup-init by SHA-256
 # (see the Dockerfile header for the bump procedure).
+# GHCR credentials are encrypted at rest through a job-scoped `pass` store
+# wired as the Docker credential helper for ghcr.io only, which removes the
+# Docker CLI "credentials stored unencrypted" warning (same pattern as the
+# desktop RustyTrade repo, see docs/DECISIONS.md §30).
 
 on:
   push:
@@ -81,10 +85,42 @@ jobs:
             exit 1
           fi
 
+      # Encrypt the GHCR credentials at rest instead of leaving them in a
+      # plaintext config.json (Docker CLI "stored unencrypted" warning). The
+      # backing GPG key is generated in the runner's home, has no passphrase
+      # and never leaves the ephemeral job VM; the job-scoped GITHUB_TOKEN is
+      # still passed over stdin, never in the process list. The "Log out of
+      # GHCR" step erases the credential from the pass store afterwards.
       - name: Log in to GHCR
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gnupg2 pass golang-docker-credential-helpers
+          gpg --batch --gen-key <<'EOF'
+          %no-protection
+          Key-Type: RSA
+          Key-Length: 3072
+          Key-Usage: sign
+          Subkey-Type: RSA
+          Subkey-Length: 3072
+          Subkey-Usage: encrypt
+          Name-Real: rustytrade-tui-ci
+          Name-Email: rustytrade-tui-ci@users.noreply.github.com
+          Expire-Date: 0
+          %commit
+          EOF
+          pass init "$(gpg --list-secret-keys --with-colons \
+            | awk -F: '/^sec/{print $5; exit}')"
+          mkdir -p "$HOME/.docker"
+          if [ -f "$HOME/.docker/config.json" ]; then
+            jq '.credHelpers["ghcr.io"] = "pass"' "$HOME/.docker/config.json" \
+              > "$HOME/.docker/config.json.tmp"
+            mv "$HOME/.docker/config.json.tmp" "$HOME/.docker/config.json"
+          else
+            echo '{"credHelpers":{"ghcr.io":"pass"}}' > "$HOME/.docker/config.json"
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       - name: Build and push linux/${{ matrix.platform }}
         # docker-container driver so the BuildKit GHA cache backend is
@@ -119,6 +155,12 @@ jobs:
           path: digest.txt
           retention-days: 7
 
+      # Erase the GHCR credential from the pass store (cleanup must not fail
+      # the job: `docker logout` returns non-zero when nothing is stored).
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io || true
+
   publish:
     name: Publish multi-arch image
     runs-on: ubuntu-24.04
@@ -134,10 +176,38 @@ jobs:
         with:
           path: digests
 
+      # Same credential-helper setup as the build job: the GHCR token never
+      # sits in a plaintext config.json.
       - name: Log in to GHCR
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gnupg2 pass golang-docker-credential-helpers
+          gpg --batch --gen-key <<'EOF'
+          %no-protection
+          Key-Type: RSA
+          Key-Length: 3072
+          Key-Usage: sign
+          Subkey-Type: RSA
+          Subkey-Length: 3072
+          Subkey-Usage: encrypt
+          Name-Real: rustytrade-tui-ci
+          Name-Email: rustytrade-tui-ci@users.noreply.github.com
+          Expire-Date: 0
+          %commit
+          EOF
+          pass init "$(gpg --list-secret-keys --with-colons \
+            | awk -F: '/^sec/{print $5; exit}')"
+          mkdir -p "$HOME/.docker"
+          if [ -f "$HOME/.docker/config.json" ]; then
+            jq '.credHelpers["ghcr.io"] = "pass"' "$HOME/.docker/config.json" \
+              > "$HOME/.docker/config.json.tmp"
+            mv "$HOME/.docker/config.json.tmp" "$HOME/.docker/config.json"
+          else
+            echo '{"credHelpers":{"ghcr.io":"pass"}}' > "$HOME/.docker/config.json"
+          fi
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
 
       - name: Create and push the multi-arch manifest
         # Merge the two per-arch images (referenced by immutable digest, not
@@ -162,3 +232,9 @@ jobs:
           docker buildx imagetools create "${tag_args[@]}" \
             "$image@$amd64" "$image@$arm64"
           docker buildx imagetools inspect "$image:$final_tag"
+
+      # Erase the GHCR credential from the pass store (cleanup must not fail
+      # the job: `docker logout` returns non-zero when nothing is stored).
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io || true
