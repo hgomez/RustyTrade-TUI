@@ -746,6 +746,31 @@ the Plumber allowlist of official actions); a longer-lived PAT in a repo
 secret (broader blast radius than the workflow token); leaving it as-is (the
 warning is real and the fix is cheap).
 
+## 31. Toolchain and plumber pins bumped (Rust 1.101, plumber 0.7.40)
+
+**Context.** The local toolchain is rustc 1.101.0 (the current stable
+release), but §23 pinned CI, `release.yml` and the Dockerfile to Rust 1.100
+("matches the local toolchain" — no longer true after the local bump). On
+the plumber side, `plumber.yml` ran v0.7.39 while `mise.toml` still pinned
+0.7.38; the latest release is v0.7.40.
+
+**Change.** Rust pin 1.100 → 1.101 in `ci.yml` (install + default),
+`release.yml` (both toolchain steps, including the container job's
+`rustup-init --default-toolchain`) and the Dockerfile; `getplumber/plumber`
+0.7.39/0.7.38 → 0.7.40 in `plumber.yml` (SHA-pinned `f2818a49…`, `version:`
+input) and `mise.toml`, bringing the two plumber pins back in sync.
+
+**Rationale.** Edition 2024 only requires >= 1.85, so 1.101 is safe; the
+`rustup-init` SHA-256 checksums are unchanged (re-verified against
+`static.rust-lang.org`: `dd881cd2…` x86_64, `62688ed6…` aarch64) because the
+checksum covers the rustup-init binary, not the toolchain it installs. The
+plumber bump keeps the CI scanner and the mise-pinned local binary on the
+same release.
+
+**Alternatives rejected.** Moving CI to an unpinned/`stable` toolchain (the
+pinned version exists precisely so CI and local builds agree); bumping only
+one of the two plumber pins (they would drift apart again).
+
 ---
 
 *For any new decision: add a numbered section here, with context / alternatives

@@ -14,7 +14,7 @@
 FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
 # debian:13-slim, pinned 2026-12-02
 
-# Rust 1.100 via rustup-init, verified against pinned SHA-256 checksums
+# Rust 1.101 via rustup-init, verified against pinned SHA-256 checksums
 # (never pipe a remote script to a shell). Same values as the
 # `build-linux` job of .github/workflows/release.yml — bump both together;
 # they are the current release of
@@ -49,7 +49,7 @@ RUN case "${TARGETARCH}" in \
       -o /tmp/rustup-init && \
     echo "${sha}  /tmp/rustup-init" | sha256sum -c - && \
     chmod +x /tmp/rustup-init && \
-    /tmp/rustup-init -y --profile minimal --default-toolchain 1.100 && \
+    /tmp/rustup-init -y --profile minimal --default-toolchain 1.101 && \
     rm /tmp/rustup-init
 
 WORKDIR /build

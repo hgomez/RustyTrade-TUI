@@ -137,7 +137,7 @@ GitHub Actions (see `.github/workflows/`):
 
 - **ci.yml** — build, `cargo test`, `cargo fmt --check` and
   `cargo clippy --all-targets -- -D warnings` on every push/PR, plus a
-  `cargo audit` security job. Toolchain pinned to Rust 1.100.
+  `cargo audit` security job. Toolchain pinned to Rust 1.101.
 - **docker.yml** — multi-arch (linux/amd64 + linux/arm64) container image
   published to GHCR: `edge` on pushes to `main`, `X.Y.Z` + `latest` on
   `vX.Y.Z` tags.
