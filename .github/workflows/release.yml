@@ -57,8 +57,8 @@ jobs:
         # GitHub-hosted runners. `target add` is a no-op when the host triple
         # already matches (native builds).
         run: |
-          rustup toolchain install 1.100 --profile minimal
-          rustup default 1.100
+          rustup toolchain install 1.101 --profile minimal
+          rustup default 1.101
           rustup target add ${{ matrix.target }}
 
       - name: Rust Cache
@@ -165,7 +165,7 @@ jobs:
             -o /tmp/rustup-init
           echo "${!checksum_var}  /tmp/rustup-init" | sha256sum -c -
           chmod +x /tmp/rustup-init
-          /tmp/rustup-init -y --profile minimal --default-toolchain 1.100
+          /tmp/rustup-init -y --profile minimal --default-toolchain 1.101
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Rust Cache
