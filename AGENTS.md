@@ -50,6 +50,10 @@ cargo run                # default tickers: AAPL, MSFT, GOOGL, TSLA
 cargo run -- AAPL MSFT GOOGL TSLA NVDA AMD   # custom tickers
 cargo fmt --all          # CI enforces `cargo fmt --all -- --check`
 cargo clippy --all-targets -- -D warnings   # CI enforces clippy clean
+cargo audit                  # cargo-audit advisory scan (config: .cargo/audit.toml)
+mise exec -- osv-scanner scan --lockfile Cargo.lock
+                         # OSV dependency vulnerability scan (osv-scanner
+                         # pinned in mise.toml; complements cargo-audit)
 cargo crush gc           # delete stale build artifacts cargo left in target/
                          # (run locally after any dependency change; see
                          # Project conventions)
