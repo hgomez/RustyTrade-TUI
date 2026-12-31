@@ -3,5 +3,11 @@
 # plumber: workflow security scanner run in CI (see
 # .github/workflows/plumber.yml and .plumber.yaml). Installed via mise's
 # GitHub backend, pinned to the exact version used by the pipeline.
+#
+# osv-scanner: OSV dependency vulnerability scanner (Google). Complements
+# cargo-audit: scans Cargo.lock against the OSV database. Installed via
+# mise's GitHub backend, pinned to the exact release asset used locally.
+# Run: mise exec -- osv-scanner scan --lockfile Cargo.lock
 [tools]
 "github:getplumber/plumber" = "0.7.40"
+"github:google/osv-scanner" = "2.8.1"
